@@ -38,9 +38,12 @@ export interface SavedCopy {
 
 /** Where a device keeps its copy. It holds one user's at a time. */
 export interface SavedCopies {
-  /** The user's copy. Any other user's, or one saved under other row types, is deleted first. */
+  /**
+   * The user's copy. Any other user's, or one saved under other row types, is deleted first.
+   * A handle from before an open() for another user, or before a forget(), reads nothing and saves nothing.
+   */
   open(userId: string): Promise<SavedCopy>;
-  /** Deletes the copy, whoever's it is. */
+  /** Deletes the copy, whoever's it is. Handles from before it read nothing and save nothing from then on. */
   forget(): Promise<void>;
 }
 

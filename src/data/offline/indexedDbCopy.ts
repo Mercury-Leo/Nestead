@@ -31,6 +31,10 @@ interface KeptPhoto {
 
 export function indexedDbCopies(factory: IDBFactory | undefined = globalThis.indexedDB, shape: string = ROW_SHAPE): SavedCopies {
   let opening: Promise<IDBDatabase> | null = null;
+  // Raised by forget() and by open() for another user: a handle from an earlier
+  // generation is stale, reads nothing and saves nothing.
+  let generation = 0;
+  let openFor: string | null = null;
 
   function database(): Promise<IDBDatabase> {
     if (opening === null) {
@@ -57,9 +61,21 @@ export function indexedDbCopies(factory: IDBFactory | undefined = globalThis.ind
     return opening;
   }
 
-  /** Runs `work` in one transaction and resolves once it has committed. */
-  async function transact(names: StoreName[], mode: IDBTransactionMode, work: (transaction: IDBTransaction) => void): Promise<void> {
+  /**
+   * Runs `work` in one transaction and resolves once it has committed. With
+   * `given`, a stale handle's call does nothing: the check comes after the last
+   * await and right before the transaction, so a write that began before
+   * forget() is emptied by forget()'s later transaction, and one that resumes
+   * after it is dropped here.
+   */
+  async function transact(
+    names: StoreName[],
+    mode: IDBTransactionMode,
+    work: (transaction: IDBTransaction) => void,
+    given?: number,
+  ): Promise<void> {
     const db = await database();
+    if (given !== undefined && given !== generation) return;
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(names, mode);
       transaction.oncomplete = () => resolve();
@@ -69,26 +85,41 @@ export function indexedDbCopies(factory: IDBFactory | undefined = globalThis.ind
     });
   }
 
-  async function get<T>(name: StoreName, key: string): Promise<T | undefined> {
+  async function get<T>(name: StoreName, key: string, given?: number): Promise<T | undefined> {
     let found: T | undefined;
-    await transact([name], 'readonly', (transaction) => {
-      const request = transaction.objectStore(name).get(key);
-      request.onsuccess = () => {
-        found = request.result as T | undefined;
-      };
-    });
+    await transact(
+      [name],
+      'readonly',
+      (transaction) => {
+        const request = transaction.objectStore(name).get(key);
+        request.onsuccess = () => {
+          found = request.result as T | undefined;
+        };
+      },
+      given,
+    );
     return found;
   }
 
-  const put = (name: StoreName, key: string, value: unknown): Promise<void> =>
-    transact([name], 'readwrite', (transaction) => {
-      transaction.objectStore(name).put(value, key);
-    });
+  const put = (name: StoreName, key: string, value: unknown, given?: number): Promise<void> =>
+    transact(
+      [name],
+      'readwrite',
+      (transaction) => {
+        transaction.objectStore(name).put(value, key);
+      },
+      given,
+    );
 
-  const emptyAll = (): Promise<void> =>
-    transact([...STORES], 'readwrite', (transaction) => {
-      for (const name of STORES) transaction.objectStore(name).clear();
-    });
+  const emptyAll = (given?: number): Promise<void> =>
+    transact(
+      [...STORES],
+      'readwrite',
+      (transaction) => {
+        for (const name of STORES) transaction.objectStore(name).clear();
+      },
+      given,
+    );
 
   /** `work`, or `fallback` once its failure is logged: the copy never throws. */
   async function quietly<T>(what: string, work: () => Promise<T>, fallback: T): Promise<T> {
@@ -102,24 +133,24 @@ export function indexedDbCopies(factory: IDBFactory | undefined = globalThis.ind
 
   const rowsKey = (familyId: string, name: CollectionName): string => `${familyId}/${name}`;
 
-  const copy: SavedCopy = {
+  const handle = (given: number): SavedCopy => ({
     rows<T extends Base>(familyId: string, name: CollectionName): Promise<SavedRows<T> | null> {
-      return quietly('read rows', async () => (await get<SavedRows<T>>('rows', rowsKey(familyId, name))) ?? null, null);
+      return quietly('read rows', async () => (await get<SavedRows<T>>('rows', rowsKey(familyId, name), given)) ?? null, null);
     },
     saveRows(familyId, name, saved) {
-      return quietly('save rows', () => put('rows', rowsKey(familyId, name), saved), undefined);
+      return quietly('save rows', () => put('rows', rowsKey(familyId, name), saved, given), undefined);
     },
     family() {
-      return quietly('read the family', async () => (await get<Family>('meta', 'family')) ?? null, null);
+      return quietly('read the family', async () => (await get<Family>('meta', 'family', given)) ?? null, null);
     },
     saveFamily(family) {
-      return quietly('save the family', () => put('meta', 'family', family), undefined);
+      return quietly('save the family', () => put('meta', 'family', family, given), undefined);
     },
     photo(id) {
       return quietly(
         'read a photo',
         async () => {
-          const kept = await get<KeptPhoto>('photos', id);
+          const kept = await get<KeptPhoto>('photos', id, given);
           return kept === undefined ? null : new Blob([kept.bytes], { type: kept.type });
         },
         null,
@@ -131,7 +162,7 @@ export function indexedDbCopies(factory: IDBFactory | undefined = globalThis.ind
         async () => {
           // Read before the transaction opens: one left waiting on this would commit empty.
           const kept: KeptPhoto = { type: blob.type, bytes: await blob.arrayBuffer() };
-          await put('photos', id, kept);
+          await put('photos', id, kept, given);
         },
         undefined,
       );
@@ -140,23 +171,31 @@ export function indexedDbCopies(factory: IDBFactory | undefined = globalThis.ind
       return quietly(
         'drop photos',
         () =>
-          transact(['photos'], 'readwrite', (transaction) => {
-            const store = transaction.objectStore('photos');
-            const keys = store.getAllKeys();
-            keys.onsuccess = () => {
-              for (const key of keys.result) if (!keep.has(String(key))) store.delete(key);
-            };
-          }),
+          transact(
+            ['photos'],
+            'readwrite',
+            (transaction) => {
+              const store = transaction.objectStore('photos');
+              const keys = store.getAllKeys();
+              keys.onsuccess = () => {
+                for (const key of keys.result) if (!keep.has(String(key))) store.delete(key);
+              };
+            },
+            given,
+          ),
         undefined,
       );
     },
     clear() {
-      return quietly('clear', emptyAll, undefined);
+      return quietly('clear', () => emptyAll(given), undefined);
     },
-  };
+  });
 
   return {
     open(userId) {
+      if (userId !== openFor) generation += 1;
+      openFor = userId;
+      const given = generation;
       return quietly(
         'open',
         async () => {
@@ -168,12 +207,14 @@ export function indexedDbCopies(factory: IDBFactory | undefined = globalThis.ind
               transaction.objectStore('meta').put(shape, 'shape');
             });
           }
-          return copy;
+          return handle(given);
         },
         noSavedCopy,
       );
     },
     forget() {
+      generation += 1;
+      openFor = null;
       return quietly('forget', emptyAll, undefined);
     },
   };

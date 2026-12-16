@@ -118,5 +118,47 @@ export function runSavedCopyCases(name: string, device: () => Launch): void {
       await launch().forget();
       expect(await (await launch().open('u1')).family()).toBeNull();
     });
+
+    it('a copy forgotten saves nothing more', async () => {
+      const copies = device()();
+      const copy = await copies.open('u1');
+      await copies.forget();
+      await copy.saveRows('f1', 'tasks', saved('Bins'));
+      await copy.saveFamily(FAMILY);
+      await copy.savePhoto('f1/a.jpg', photo('a'));
+      expect(await copy.rows('f1', 'tasks')).toBeNull();
+      const again = await copies.open('u1');
+      expect(await again.rows('f1', 'tasks')).toBeNull();
+      expect(await again.family()).toBeNull();
+      expect(await again.photo('f1/a.jpg')).toBeNull();
+    });
+
+    it('a save still on its way when the copy is forgotten does not survive', async () => {
+      const copies = device()();
+      const copy = await copies.open('u1');
+      const saving = copy.saveRows('f1', 'tasks', saved('Bins'));
+      await copies.forget();
+      await saving;
+      const again = await copies.open('u1');
+      expect(await again.rows('f1', 'tasks')).toBeNull();
+    });
+
+    it('a copy opened for another user since saves nothing more', async () => {
+      const copies = device()();
+      const first = await copies.open('u1');
+      const second = await copies.open('u2');
+      await first.saveRows('f1', 'tasks', saved('Bins'));
+      expect(await second.rows('f1', 'tasks')).toBeNull();
+      await second.saveRows('f1', 'tasks', saved('Dishes'));
+      expect(await second.rows('f1', 'tasks')).toEqual(saved('Dishes'));
+    });
+
+    it('opening again for the same user keeps the earlier copy saving', async () => {
+      const copies = device()();
+      const first = await copies.open('u1');
+      const again = await copies.open('u1');
+      await first.saveRows('f1', 'tasks', saved('Bins'));
+      expect(await again.rows('f1', 'tasks')).toEqual(saved('Bins'));
+    });
   });
 }

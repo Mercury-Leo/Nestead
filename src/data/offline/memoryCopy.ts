@@ -29,46 +29,63 @@ export function memoryCopies(shelf: MemoryShelf = memoryShelf(), shape: string =
     shelf.photos.clear();
   };
 
+  // Raised by forget() and by open() for another user: a handle from an earlier
+  // generation is stale, reads nothing and saves nothing.
+  let generation = 0;
+  let openFor: string | null = null;
+
   // Rows and the family are cloned in and out, as storage would: changing
   // what was saved or read must not change the copy.
-  const copy: SavedCopy = {
+  const handle = (given: number): SavedCopy => ({
     async rows<T extends Base>(familyId: string, name: CollectionName): Promise<SavedRows<T> | null> {
+      if (given !== generation) return null;
       const saved = shelf.rows.get(key(familyId, name));
       return saved === undefined ? null : (structuredClone(saved) as SavedRows<T>);
     },
     async saveRows(familyId, name, saved) {
+      if (given !== generation) return;
       shelf.rows.set(key(familyId, name), structuredClone(saved));
     },
     async family() {
+      if (given !== generation) return null;
       return shelf.family === null ? null : structuredClone(shelf.family);
     },
     async saveFamily(family) {
+      if (given !== generation) return;
       shelf.family = structuredClone(family);
     },
     async photo(id) {
+      if (given !== generation) return null;
       return shelf.photos.get(id) ?? null;
     },
     async savePhoto(id, blob) {
+      if (given !== generation) return;
       shelf.photos.set(id, blob);
     },
     async dropPhotos(keep) {
+      if (given !== generation) return;
       for (const id of [...shelf.photos.keys()]) if (!keep.has(id)) shelf.photos.delete(id);
     },
     async clear() {
+      if (given !== generation) return;
       empty();
     },
-  };
+  });
 
   return {
     async open(userId) {
+      if (userId !== openFor) generation += 1;
+      openFor = userId;
       if (shelf.user !== userId || shelf.shape !== shape) {
         empty();
         shelf.user = userId;
         shelf.shape = shape;
       }
-      return copy;
+      return handle(generation);
     },
     async forget() {
+      generation += 1;
+      openFor = null;
       empty();
       shelf.user = null;
       shelf.shape = null;
