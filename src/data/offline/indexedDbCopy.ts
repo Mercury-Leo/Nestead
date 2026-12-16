@@ -1,0 +1,188 @@
+import type { Base } from '../../domain/types';
+import type { Family } from '../types';
+import type { CollectionName, SavedCopies, SavedCopy, SavedRows } from './savedCopy';
+import { ROW_SHAPE, noSavedCopy } from './savedCopy';
+
+/**
+ * The device copy in IndexedDB: database `nestead-copy`, apart from the demo
+ * backend's `nestead-photos` (../local/localPhotos.ts).
+ *
+ *   * `rows`: SavedRows by `<familyId>/<collection>`.
+ *   * `photos`: `{ type, bytes }` by photo id. Bytes rather than a Blob: an
+ *     ArrayBuffer stores the same in every browser and in tests.
+ *   * `meta`: `user` (whose copy it is), `shape` (ROW_SHAPE when it was
+ *     saved) and `family`.
+ *
+ * It holds one user's copy at a time: opening it for another user, or under
+ * other row types, empties every store first. A failure anywhere (no
+ * IndexedDB, storage full, a database the browser cannot open) is logged and
+ * read as "nothing kept", so the app opens as it would without a copy.
+ */
+
+const DB_NAME = 'nestead-copy';
+const DB_VERSION = 1;
+const STORES = ['rows', 'photos', 'meta'] as const;
+type StoreName = (typeof STORES)[number];
+
+interface KeptPhoto {
+  type: string;
+  bytes: ArrayBuffer;
+}
+
+export function indexedDbCopies(factory: IDBFactory | undefined = globalThis.indexedDB, shape: string = ROW_SHAPE): SavedCopies {
+  let opening: Promise<IDBDatabase> | null = null;
+
+  function database(): Promise<IDBDatabase> {
+    if (opening === null) {
+      opening = new Promise<IDBDatabase>((resolve, reject) => {
+        if (factory === undefined) throw new Error('IndexedDB is not available');
+        const request = factory.open(DB_NAME, DB_VERSION);
+        request.onupgradeneeded = () => {
+          for (const name of STORES) {
+            if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name);
+          }
+        };
+        request.onsuccess = () => {
+          // A later build that upgrades the database closes this one rather than wait on it.
+          request.result.onversionchange = () => request.result.close();
+          resolve(request.result);
+        };
+        request.onerror = () => reject(request.error ?? new Error('Could not open the device copy'));
+      });
+      // Tried again next time rather than failing for the life of the page.
+      opening.catch(() => {
+        opening = null;
+      });
+    }
+    return opening;
+  }
+
+  /** Runs `work` in one transaction and resolves once it has committed. */
+  async function transact(names: StoreName[], mode: IDBTransactionMode, work: (transaction: IDBTransaction) => void): Promise<void> {
+    const db = await database();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(names, mode);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error('The device copy failed'));
+      transaction.onabort = () => reject(transaction.error ?? new Error('The device copy failed'));
+      work(transaction);
+    });
+  }
+
+  async function get<T>(name: StoreName, key: string): Promise<T | undefined> {
+    let found: T | undefined;
+    await transact([name], 'readonly', (transaction) => {
+      const request = transaction.objectStore(name).get(key);
+      request.onsuccess = () => {
+        found = request.result as T | undefined;
+      };
+    });
+    return found;
+  }
+
+  const put = (name: StoreName, key: string, value: unknown): Promise<void> =>
+    transact([name], 'readwrite', (transaction) => {
+      transaction.objectStore(name).put(value, key);
+    });
+
+  const emptyAll = (): Promise<void> =>
+    transact([...STORES], 'readwrite', (transaction) => {
+      for (const name of STORES) transaction.objectStore(name).clear();
+    });
+
+  /** `work`, or `fallback` once its failure is logged: the copy never throws. */
+  async function quietly<T>(what: string, work: () => Promise<T>, fallback: T): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      console.warn(`Device copy: could not ${what}:`, error);
+      return fallback;
+    }
+  }
+
+  const rowsKey = (familyId: string, name: CollectionName): string => `${familyId}/${name}`;
+
+  const copy: SavedCopy = {
+    rows<T extends Base>(familyId: string, name: CollectionName): Promise<SavedRows<T> | null> {
+      return quietly('read rows', async () => (await get<SavedRows<T>>('rows', rowsKey(familyId, name))) ?? null, null);
+    },
+    saveRows(familyId, name, saved) {
+      return quietly('save rows', () => put('rows', rowsKey(familyId, name), saved), undefined);
+    },
+    family() {
+      return quietly('read the family', async () => (await get<Family>('meta', 'family')) ?? null, null);
+    },
+    saveFamily(family) {
+      return quietly('save the family', () => put('meta', 'family', family), undefined);
+    },
+    photo(id) {
+      return quietly(
+        'read a photo',
+        async () => {
+          const kept = await get<KeptPhoto>('photos', id);
+          return kept === undefined ? null : new Blob([kept.bytes], { type: kept.type });
+        },
+        null,
+      );
+    },
+    savePhoto(id, blob) {
+      return quietly(
+        'save a photo',
+        async () => {
+          // Read before the transaction opens: one left waiting on this would commit empty.
+          const kept: KeptPhoto = { type: blob.type, bytes: await blob.arrayBuffer() };
+          await put('photos', id, kept);
+        },
+        undefined,
+      );
+    },
+    dropPhotos(keep) {
+      return quietly(
+        'drop photos',
+        () =>
+          transact(['photos'], 'readwrite', (transaction) => {
+            const store = transaction.objectStore('photos');
+            const keys = store.getAllKeys();
+            keys.onsuccess = () => {
+              for (const key of keys.result) if (!keep.has(String(key))) store.delete(key);
+            };
+          }),
+        undefined,
+      );
+    },
+    clear() {
+      return quietly('clear', emptyAll, undefined);
+    },
+  };
+
+  return {
+    open(userId) {
+      return quietly(
+        'open',
+        async () => {
+          const [user, savedShape] = await Promise.all([get<string>('meta', 'user'), get<string>('meta', 'shape')]);
+          if (user !== userId || savedShape !== shape) {
+            await transact([...STORES], 'readwrite', (transaction) => {
+              for (const name of STORES) transaction.objectStore(name).clear();
+              transaction.objectStore('meta').put(userId, 'user');
+              transaction.objectStore('meta').put(shape, 'shape');
+            });
+          }
+          return copy;
+        },
+        noSavedCopy,
+      );
+    },
+    forget() {
+      return quietly('forget', emptyAll, undefined);
+    },
+  };
+}
+
+let device: SavedCopies | null = null;
+
+/** The browser's device copy, one for the page (../../auth/session.tsx). The same object every call, so props built from it stay stable. */
+export function deviceCopies(): SavedCopies {
+  if (device === null) device = indexedDbCopies();
+  return device;
+}
