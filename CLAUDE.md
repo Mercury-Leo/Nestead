@@ -11,7 +11,8 @@ Shared family app: a kanban board, Larder, the kitchen (recipes, search, diet, s
 - Screens: rows only through `useSession()`, `useCollection()` and `useKitchen()`; from a backend module they import only the preference helpers.
 - Backend: `SessionProvider` (`src/auth/session.tsx`) picks demo or Supabase by `VITE_BACKEND`, the only place that names one; a backend is a `DataStore` that passes `runDataStoreContract()` unchanged plus an `Account` (`src/data/types.ts`). Porting steps: `docs/ARCHITECTURE.md#swapping-the-backend`.
 - Supabase: only `src/data/supabase/` imports `@supabase/supabase-js` or that folder, bar `session.tsx`; `src/data/boundary.test.ts` fails otherwise.
-- Cache: `withCache()` wraps every backend, so writes show before the backend confirms (`src/data/cache.ts`). A failed read is retried and never counts as `loaded`; screens show `LoadFailed` for `failed && !loaded`, never an empty state (`src/components/LoadFailed.tsx`).
+- Cache: `withCache()` wraps every backend, so writes show before the backend confirms (`src/data/cache.ts`). A failed read is retried and never makes rows up; screens show `LoadFailed` for `failed && !loaded`, never an empty state (`src/components/LoadFailed.tsx`).
+- Device copy: on Supabase, `withCache(store, copy)` shows the rows this device saved (IndexedDB, `src/data/offline/`) until a read lands, and saves every read and confirmed write; saved rows count as `loaded`, with `savedAt` set. Every launch opens from the saved family and checks membership behind the app (`src/auth/accountSession.tsx`), so the app opens offline. The shell's banner shows while saved rows stand in for failed reads; a write undone for want of a connection (`ConnectionLost`) says "Not saved".
 - Session: screens rely only on the `Session` type in `src/auth/session.tsx`, never on which session provides it.
 - Domain: `src/domain/` is pure and imports nothing outside itself; `types.ts` mirrors `supabase/schema.sql`.
 - Kitchen: screens read shared rows from `useKitchen()` and write through `src/features/larder/actions.ts`.
@@ -22,7 +23,7 @@ Shared family app: a kanban board, Larder, the kitchen (recipes, search, diet, s
 - AI API: the same shape in `server/ai/` (`functions/api/ai/[[path]].ts`): one model call per read, validated into `ImportedRecipe`, never acted on; Supabase is called with the member's own token; family keys are encrypted by the server (`AI_KEY_SECRET`).
 - Text: UI strings come from `t()`, with keys typed from `src/i18n/locales/en.json`.
 - Deploys: every build carries an id, in the bundle and in `/version.json` (`buildVersion()` in `vite.config.ts`); an open tab reloads onto a new deploy at a moment that loses nothing (`src/app/update.ts`). Not at once, so a migration that breaks the old build still follows the deploy (`supabase/README.md`).
-- Launch: a service worker (`src/app/sw.ts`, built to `/sw.js`, builds only) keeps the last page that opened and its start files; a launch opens the server's page if it and its files arrive within 4 s, else that copy, so a hung connection is never a white screen (`src/app/shellCache.ts`).
+- Launch: a service worker (`src/app/sw.ts`, built to `/sw.js`, builds only) keeps the last page that opened and its start files; a launch opens the server's page if it and its files arrive within 4 s, else that copy, so a hung connection is never a white screen (`src/app/shellCache.ts`); behind the page it keeps the rest of the build, so every page opens offline.
 
 ## Where things live
 | Folder | What | Guide |
@@ -72,6 +73,6 @@ Shared family app: a kanban board, Larder, the kitchen (recipes, search, diet, s
 - The Browser pane cannot register service workers: check `/sw.js` on a build in headless Chrome (`src/app/README.md`).
 - `index.html` reads the theme and locale preferences before React; keep its keys in step with `src/components/theme/theme.tsx` and `src/i18n/i18n.ts`.
 - Auth screens take the `Account` as a prop from `AccountSession`; never reach for a backend client in a screen.
-- supabase-js sets no time limits; `src/data/supabase/timeLimits.ts` adds them to token requests (8 s) and reads (15 s) only, never to writes. While a refresh fails for want of a connection, the person stays signed in and sees LoadFailed (`watchUser()` in `supabaseAccount.ts`).
+- supabase-js sets no time limits; `src/data/supabase/timeLimits.ts` adds them to token requests (8 s) and reads (15 s) only, never to writes. While a refresh fails for want of a connection, the person stays signed in and sees the saved copy when one is kept, else LoadFailed (`watchUser()` in `supabaseAccount.ts`).
 - Without a session supabase-js sends the publishable key instead, and RLS answers reads with no rows and no error. Supabase reads call `requireSession()` first so they fail and get retried instead (`src/data/supabase/signedIn.ts`).
 - Local and production `AI_KEY_SECRET` differ while sharing one Supabase project: a family key saved locally answers `key-invalid` in production. The SQL tests for the AI functions run on PGlite (`tests/sql/`), never against the live project.
