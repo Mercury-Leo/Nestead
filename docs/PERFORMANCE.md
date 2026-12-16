@@ -294,6 +294,7 @@ The access token is either expired (`--token expired`, the default: a phone open
 | Expired token: a tick | n/a | "Not saved" 25 459 ms after it (25 444-25 494) |
 | Fresh token: what shows | LoadFailed at 7 155 ms | The board at 133 ms, banner at 4 059 ms |
 | Fresh token: a tick | n/a | "Not saved" 60 ms after it |
+| Expired token: Sign out, a fresh launch | n/a | The sign-in screen 8 047 ms after the click; the copy's rows and the stored session gone |
 
 The "No copy" column is this branch launched with the device copy empty, which is what main does offline; main itself was not run.
 
@@ -301,6 +302,7 @@ The "No copy" column is this branch launched with the device copy empty, which i
 - The board no longer waits on the start-up refresh: with an expired token it opens in about 125 ms, where main shows LoadFailed only after the refresh gives up (about 25 s).
 - The banner follows the board by about 4 s: it shows once saved rows have stood in for reads for `SAVED_GRACE_MS` (4 s), so a launch that reaches the server in that time never flashes it.
 - With an expired token, "Not saved" takes about 25 s, because a write's session check waits on the same refresh. With a fresh token it is immediate.
+- Sign out (added with the final review's fixes, one run with an expired token): supabase-js's own sign-out waits on the start-up refresh and then fails, so the app ends the session on the device once it has waited `TOKEN_TIMEOUT_MS` (8 s). Before the fix nothing happened at all. The other rows of that run matched the table: board 128 ms, banner 4 051 ms, LoadFailed without a copy 25 605 ms, "Not saved" 25 472 ms after the tick.
 
 ### Not covered
 - The banner going when the connection comes back, which needs a Supabase that answers: unit tests cover it instead (a read landing clears `savedAt`; `refreshCooldown.test.ts`: after an `online` event the next read refreshes the session at once, where auth-js alone kept its failed refresh for a minute). Also the signed-in path against the real project, which the user tries.
