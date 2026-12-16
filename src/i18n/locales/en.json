@@ -62,6 +62,13 @@
     "body": "Your family’s data didn’t arrive. Nestead keeps trying on its own, and nothing you saved is lost.",
     "retry": "Try again"
   },
+  "offline": {
+    "banner": "Offline · showing this device’s copy {{when}}",
+    "at": "from {{time}}",
+    "yesterdayAt": "from yesterday, {{time}}",
+    "on": "from {{date}}",
+    "unsaved": "Not saved: you’re offline"
+  },
   "auth": {
     "signIn": {
       "subtitle": {

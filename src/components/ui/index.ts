@@ -14,3 +14,5 @@ export { Popover } from './Popover';
 export { BackArrow, ForwardArrow, ForwardChevron, SignOutIcon } from './icons';
 export { SelectButton } from './SelectButton';
 export { Sheet } from './Sheet';
+export { TOAST_MS, Toast } from './Toast';
+export type { ToastNotice } from './Toast';

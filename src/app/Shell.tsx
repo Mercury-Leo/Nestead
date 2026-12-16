@@ -4,7 +4,9 @@ import { cx } from '../components/ui';
 import { TimerHost } from '../features/larder/timers/TimerHost';
 import { AppRoutes } from './AppRoutes';
 import { PagePills, Sidebar, TabBar } from './Nav';
+import { OfflineBanner } from './OfflineBanner';
 import s from './Shell.module.css';
+import { UnsavedToast } from './UnsavedToast';
 
 /** The frame around every screen: sidebar or tab bar, the page, and cook-mode timers. */
 export function Shell(): JSX.Element {
@@ -17,6 +19,7 @@ export function Shell(): JSX.Element {
     <div className={cx(s.shell, cooking && s.fullscreen, noTabBar && s.noTabBar)}>
       {!cooking && <Sidebar />}
       <main className={s.main} id="main">
+        <OfflineBanner />
         {/* Where the tab bar shows, so do the pills; CSS hides them on desktop. */}
         {!noTabBar && <PagePills />}
         <ErrorBoundary resetKey={pathname}>
@@ -24,6 +27,7 @@ export function Shell(): JSX.Element {
         </ErrorBoundary>
       </main>
       {!noTabBar && <TabBar />}
+      <UnsavedToast />
       <TimerHost />
     </div>
   );

@@ -1,0 +1,21 @@
+.layer {
+  position: fixed;
+  inset-inline: 12px;
+  bottom: var(--toast-bottom, calc(16px + env(safe-area-inset-bottom)));
+  z-index: 90;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.toast {
+  max-width: min(480px, 100%);
+  margin: 0;
+  padding: 12px 18px;
+  border-radius: var(--radius-control);
+  background: var(--ink);
+  color: var(--card);
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: var(--shadow-drop);
+}
