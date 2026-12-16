@@ -1,6 +1,7 @@
 import { AuthRetryableFetchError, createClient } from '@supabase/supabase-js';
 import type { AuthChangeEvent, Session, SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Account } from '../types';
 import { createSupabaseAccount } from './supabaseAccount';
 import { forgetStoredSession, storedUserId } from './supabaseClient';
 import { TOKEN_TIMEOUT_MS } from './timeLimits';
@@ -29,10 +30,14 @@ function standIn(signOut: () => Promise<Answer>) {
       return { data: { subscription: { unsubscribe: () => undefined } } };
     },
     signOut: vi.fn(signOut),
+    signInWithPassword: vi.fn(async () => ({ data: {}, error: null })),
+    signUp: vi.fn(async () => ({ data: { session: null }, error: null })),
   };
   return {
     client: { auth } as unknown as SupabaseClient,
     signOut: auth.signOut,
+    signInWithPassword: auth.signInWithPassword,
+    signUp: auth.signUp,
     emit: (event: AuthChangeEvent, session: Session | null) => emit(event, session),
     answerSession: (session: Session | null) => answerSession(session),
   };
@@ -157,6 +162,80 @@ describe('signOut on Supabase', () => {
 
     expect(seen).toEqual(['user-1', null, 'user-2', 'user-2']);
     expect(fake.signOut).not.toHaveBeenCalled();
+  });
+});
+
+describe('a sign-in after a sign-out auth-js has not finished', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const entering = [
+    ['signIn', (account: Account) => account.signIn('a@b.c', 'pw', true), (fake: ReturnType<typeof standIn>) => fake.signInWithPassword],
+    ['signUp', (account: Account) => account.signUp('a@b.c', 'pw', true), (fake: ReturnType<typeof standIn>) => fake.signUp],
+  ] as const;
+
+  it.each(entering)('%s waits until auth-js has finished, and the follow-up sign-out too', async (_name, enter, authCall) => {
+    vi.useFakeTimers();
+    // auth-js's first sign-out hangs until the test lets it fail; the follow-up answers at once.
+    let giveUp: (answer: Answer) => void = () => undefined;
+    let calls = 0;
+    const fake = standIn(() => {
+      calls += 1;
+      return calls === 1 ? new Promise<Answer>((resolve) => (giveUp = resolve)) : Promise.resolve({ error: null });
+    });
+    const { account } = await watching(fake.client);
+
+    const signingOut = account.signOut();
+    await vi.advanceTimersByTimeAsync(TOKEN_TIMEOUT_MS);
+    await signingOut;
+
+    const entered = enter(account);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(authCall(fake)).not.toHaveBeenCalled();
+
+    giveUp({ error: new AuthRetryableFetchError('Failed to fetch', 0) });
+    await entered;
+    expect(fake.signOut).toHaveBeenCalledTimes(2);
+    expect(authCall(fake)).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not change "remember me" under the sign-out still running', async () => {
+    vi.useFakeTimers();
+    let giveUp: (answer: Answer) => void = () => undefined;
+    let calls = 0;
+    const fake = standIn(() => {
+      calls += 1;
+      return calls === 1 ? new Promise<Answer>((resolve) => (giveUp = resolve)) : Promise.resolve({ error: null });
+    });
+    const { account } = await watching(fake.client);
+    account.signIn('a@b.c', 'pw', true).catch(() => undefined);
+    await flush();
+    const before = account.rememberMe();
+    fake.signInWithPassword.mockClear();
+
+    const signingOut = account.signOut();
+    await vi.advanceTimersByTimeAsync(TOKEN_TIMEOUT_MS);
+    await signingOut;
+    const entered = account.signIn('a@b.c', 'pw', !before);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(account.rememberMe()).toBe(before);
+
+    giveUp({ error: new AuthRetryableFetchError('Failed to fetch', 0) });
+    await entered;
+    expect(account.rememberMe()).toBe(!before);
+  });
+
+  it.each(entering)('%s does not wait after a sign-out auth-js finished within the limit', async (_name, enter, authCall) => {
+    const fake = standIn(async () => ({ error: null }));
+    const { account } = await watching(fake.client);
+
+    await account.signOut();
+    const entered = enter(account);
+    await flush();
+
+    expect(authCall(fake)).toHaveBeenCalledTimes(1);
+    await entered;
   });
 });
 

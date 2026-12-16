@@ -64,6 +64,18 @@ export function createSupabaseAccount(
   // signed out again, which also ends it on the server once online.
   let endedHere = false;
 
+  // The sign-out signOut() left running when it gave up on auth-js: settles
+  // once auth-js's own sign-out and the follow-up one have both finished, and
+  // never rejects. Nothing is left running when auth-js finished in time.
+  let signingOut: Promise<void> = Promise.resolve();
+
+  // auth-js takes no lock between a sign-in or sign-up and a sign-out still
+  // retrying: once the connection returns it would revoke the server's
+  // sessions and remove whatever is stored, which by then is the new person's.
+  // So they wait for it, with no time limit: it ends on its own, and a limit
+  // would reopen the race.
+  const afterSignOut = (): Promise<void> => signingOut;
+
   /**
    * Ends the session on this device: forgets the stored session (in the store
    * "remember me" chose) and tells every watcher, so the session wipes the
@@ -146,12 +158,16 @@ export function createSupabaseAccount(
 
     rememberMe: getRememberMe,
     async signIn(email, password, remember) {
+      // Before "remember me" changes: the sign-out still running removes the
+      // session from the store it names now.
+      await afterSignOut();
       // Before signing in, so the new session lands in the right storage.
       setRememberMe(remember);
       const { error } = await client.auth.signInWithPassword({ email, password });
       fail(error);
     },
     async signUp(email, password, remember, confirmTo) {
+      await afterSignOut();
       setRememberMe(remember);
       // Supabase only follows redirect URLs on its allow list and otherwise
       // uses the Site URL.
@@ -188,12 +204,15 @@ export function createSupabaseAccount(
       // Once auth-js gives up, ask it again: with nothing stored it ends the
       // session without the server, drops its cached refresh failure, and
       // tells other tabs (SIGNED_OUT).
-      void ending
+      signingOut = ending
         .then(
           ({ error }) => (error === null ? undefined : client.auth.signOut()),
           () => client.auth.signOut(),
         )
-        .catch(() => undefined);
+        .then(
+          () => undefined,
+          () => undefined,
+        );
     },
 
     /**
