@@ -23,10 +23,14 @@ export function endRefreshCooldown(client: SupabaseClient): void {
 }
 
 /**
- * Calls endRefreshCooldown() each time the browser comes back online. The
- * cache's reads after that event (`onComeBack()`, `../retry.ts`) reach auth-js
- * only after an await, so they find the cooldown over whichever listener runs
- * first. Returns a function that stops listening.
+ * Calls endRefreshCooldown() each time the browser comes back online.
+ * Register it before any listener that reads, as the client does when it is
+ * created, before any cache listens (`onComeBack()`, `../retry.ts`): the
+ * browser dispatches `online` with an empty stack, so microtasks run between
+ * its listeners, and an earlier listener's read can reach auth-js before the
+ * cooldown is cleared. In that order the first reads after coming back meet
+ * the cached failure, and the offline banner stays up for up to a minute.
+ * Returns a function that stops listening.
  */
 export function endRefreshCooldownOnline(client: SupabaseClient, browser: EventTarget = window): () => void {
   const online = (): void => endRefreshCooldown(client);

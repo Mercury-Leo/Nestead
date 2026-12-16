@@ -133,7 +133,8 @@ export interface Account {
   /**
    * Ends the session on this device in bounded time, with a connection or
    * without, and watchUser() then calls back with null. Without one, the
-   * session may stay valid on the server until the device is next online.
+   * session may stay valid on the server until it expires, though nothing on
+   * this device holds it any more.
    */
   signOut(): Promise<void>;
 
