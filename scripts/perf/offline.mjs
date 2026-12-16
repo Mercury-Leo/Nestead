@@ -180,7 +180,7 @@ const SAVED_ROWS = `await new Promise((ok, fail) => {
   };
 })`;
 
-let server = await serve();
+const server = await serve();
 const origin = `http://127.0.0.1:${port}`;
 const { cdp, close } = await launchChrome({ profileRoot });
 try {
@@ -259,9 +259,6 @@ try {
     `sign-in ${signInShown} ms after the click; rows records ${before} before, ${wiped === null ? 'some' : 0} after`,
   );
   if (signedOut !== null) await shoot(cdp, 'signed-out');
-
-  // Back online: the server answers the page again (Supabase still does not).
-  server = await serve();
 } finally {
   await close();
   server.close();

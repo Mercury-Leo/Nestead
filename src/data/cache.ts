@@ -214,7 +214,6 @@ export class CachedCollection<T extends Base> implements Collection<T> {
    */
   private landedDuringRead: Edit<T>[] = [];
 
-
   /** When base was read: the saved rows' readAt, or when the latest read landed. */
   private baseReadAt = 0;
   /** Set while base holds rows from the device copy that no read has replaced yet. */

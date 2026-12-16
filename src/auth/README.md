@@ -37,7 +37,7 @@ Who is signed in and which family's `DataStore` they get: two interchangeable se
 ## Rules & gotchas
 - Screens depend on the `Session` shape: `setMe` exists only in demo mode; `family`, `rotateJoinCode`, `refreshFamily` and `ai` only with real accounts, so AI reading is off in the demo (`session.tsx`).
 - `families` is not in the realtime publication, so a code rotated elsewhere appears only through `refreshFamily()` (`session.tsx`).
-- The remembered family is only a head start. Nothing shows until membership confirms it, and it must never decide what a user may see; RLS does that (`openFamily.ts`). It lives in the device preference `lastFamily`, keyed by user id, and is cleared when membership finds no family.
+- The remembered family (`lastFamily`) is only a head start: it never opens by itself, nothing shows from it until membership confirms it, and it must never decide what a user may see; RLS does that (`openFamily.ts`). It lives in the device preference `lastFamily`, keyed by user id, and is cleared when membership finds no family. The saved family (the device copy) is another thing: it does open first, before membership answers, because the backend named it for this user on an earlier visit, and `confirm()` checks it behind the app (`accountSession.tsx`).
 - Nothing in this folder but `session.tsx` may import a backend's adapter; `../data/boundary.test.ts` fails otherwise. Error messages the screens show come from the `Account` as is, so a new backend changes their wording.
 - Pass `copies` as the same object every render (`deviceCopies()` is a singleton): a new one re-subscribes `watchUser`.
 - `supabaseAccount()` throws without `VITE_SUPABASE_*`, so it is called only in the `supabase` branch of `SessionProvider`.
