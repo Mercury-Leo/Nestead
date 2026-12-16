@@ -26,6 +26,15 @@ import { ROW_SHAPE, noSavedCopy } from './savedCopy';
 
 const DB_NAME = 'nestead-copy';
 const DB_VERSION = 1;
+
+/**
+ * How long opening the database may take before this try reads as "nothing
+ * kept". A launch waits on the copy (../../auth/accountSession.tsx), so a
+ * database that never answers (a browser busy or broken) must not hold it on
+ * Loading: past this it opens as it would with no copy. The next call tries
+ * again.
+ */
+export const OPEN_TIMEOUT_MS = 2_000;
 const STORES = ['rows', 'photos', 'meta'] as const;
 type StoreName = (typeof STORES)[number];
 
@@ -48,28 +57,51 @@ export function indexedDbCopies(factory: IDBFactory | undefined = globalThis.ind
   let openFor: string | null = null;
 
   function database(): Promise<IDBDatabase> {
-    if (opening === null) {
-      opening = new Promise<IDBDatabase>((resolve, reject) => {
-        if (factory === undefined) throw new Error('IndexedDB is not available');
-        const request = factory.open(DB_NAME, DB_VERSION);
-        request.onupgradeneeded = () => {
-          for (const name of STORES) {
-            if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name);
-          }
+    if (opening !== null) return opening;
+    const attempt = new Promise<IDBDatabase>((resolve, reject) => {
+      if (factory === undefined) throw new Error('IndexedDB is not available');
+      const request = factory.open(DB_NAME, DB_VERSION);
+      let gaveUp = false;
+      const giveUp = (error: Error): void => {
+        gaveUp = true;
+        clearTimeout(timer);
+        reject(error);
+      };
+      const timer = setTimeout(
+        () => giveUp(new Error(`The device copy did not open within ${OPEN_TIMEOUT_MS / 1000} s`)),
+        OPEN_TIMEOUT_MS,
+      );
+      request.onupgradeneeded = () => {
+        for (const name of STORES) {
+          if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name);
+        }
+      };
+      request.onsuccess = () => {
+        clearTimeout(timer);
+        const db = request.result;
+        // Opened after this try gave up: nothing holds it.
+        if (gaveUp) {
+          db.close();
+          return;
+        }
+        // A later build upgrading the database, or its deletion, closes this
+        // connection rather than wait on it; the next call opens again.
+        db.onversionchange = () => {
+          db.close();
+          if (opening === attempt) opening = null;
         };
-        request.onsuccess = () => {
-          // A later build that upgrades the database closes this one rather than wait on it.
-          request.result.onversionchange = () => request.result.close();
-          resolve(request.result);
-        };
-        request.onerror = () => reject(request.error ?? new Error('Could not open the device copy'));
-      });
-      // Tried again next time rather than failing for the life of the page.
-      opening.catch(() => {
-        opening = null;
-      });
-    }
-    return opening;
+        resolve(db);
+      };
+      request.onerror = () => giveUp(request.error ?? new Error('Could not open the device copy'));
+      // Another tab holds the database open at an older version: no copy now, rather than wait on it.
+      request.onblocked = () => giveUp(new Error('The device copy is held open by another tab'));
+    });
+    opening = attempt;
+    // Tried again next time rather than failing for the life of the page.
+    attempt.catch(() => {
+      if (opening === attempt) opening = null;
+    });
+    return attempt;
   }
 
   /**
