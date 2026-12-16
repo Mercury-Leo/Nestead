@@ -9,6 +9,7 @@ import type { Account, ChangeListener, Collection, Family } from '../data/types'
 import type { Member, NewRow } from '../domain/types';
 import { LocaleProvider, i18n } from '../i18n';
 import { AccountSession } from './accountSession';
+import { pendingInvite } from './invite';
 import { rememberFamily } from './openFamily';
 import { useSession } from './session';
 
@@ -373,6 +374,32 @@ describe('AccountSession with a device copy', () => {
     await settle();
     expect(page.textContent).toContain('Sam in The Levis with CODE1');
     vi.restoreAllMocks();
+  });
+
+  it('keeps a pending invite until the backend confirms the saved family', async () => {
+    const fake = fakeAccount();
+    fake.inFamily('u-sam', 'Sam', 'The Levis');
+    localStorage.setItem('nestead:device:invite', 'JOINME12');
+    const release = fake.holdMembership();
+    fake.signInAs('u-sam');
+    const page = await render(fake.account, <SignedIn />, memoryCopies(await savedDevice()));
+    await settle();
+    expect(page.textContent).toContain('Sam in The Levis with CODE1');
+    expect(pendingInvite()).toBe('JOINME12');
+
+    release();
+    await settle();
+    expect(pendingInvite()).toBeNull();
+  });
+
+  it('keeps a pending invite for the join screen when the backend says the user left', async () => {
+    const fake = fakeAccount();
+    localStorage.setItem('nestead:device:invite', 'JOINME12');
+    fake.signInAs('u-sam');
+    const page = await render(fake.account, <SignedIn />, memoryCopies(await savedDevice()));
+    await settle();
+    expect(page.textContent).toContain(i18n.t('auth.join.subtitleJoin'));
+    expect(pendingInvite()).toBe('JOINME12');
   });
 
   it('goes to the join screen, and forgets the family, when the backend says the user left', async () => {

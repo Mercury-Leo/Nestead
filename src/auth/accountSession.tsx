@@ -96,8 +96,9 @@ export function AccountSession({
   /**
    * Checks, behind an app opened from the device copy, that the user is still
    * in the family it saved, trying until the backend answers. Still in it:
-   * the family is refreshed and saved (a rotated join code). Not: the copy is
-   * deleted and the user resolved again, as on a launch without one.
+   * the family is refreshed and saved (a rotated join code), and a pending
+   * invite cleared. Not: the copy is deleted and the user resolved again, as
+   * on a launch without one.
    */
   const confirm = useCallback(
     (userId: string, saved: Family, copy: SavedCopy): void => {
@@ -109,6 +110,9 @@ export function AccountSession({
       ).then(async (family) => {
         if (stale()) return;
         if (family !== null && family.id === saved.id) {
+          // In a family (one per person), so an invite opened on this device
+          // has nothing left to do. Not before: one who left needs it to join.
+          clearInvite();
           void copy.saveFamily(family);
           setPhase((current) => (current.kind === 'ready' && current.userId === userId ? { ...current, family } : current));
           return;
@@ -132,7 +136,6 @@ export function AccountSession({
 
       if (saved !== null) {
         const opened = openSavedFamily(account, saved, startedFor(userId), copy);
-        clearInvite();
         rememberFamily(userId, saved.id);
         setPhase({ kind: 'ready', userId, store: opened.store, family: saved, copy });
         confirm(userId, saved, copy);
