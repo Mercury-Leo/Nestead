@@ -534,10 +534,28 @@ describe('CachedCollection', () => {
       const update = cache.update('1', { title: 'Recycling' });
       await backend.finishWrite();
       await update;
+      // Nothing has loaded, so base is not the table: saving it would replace the copy with one row.
+      expect(keeper.keeper.save).not.toHaveBeenCalled();
       await keeper.arrive({ rows: [task('1', 'Bins')], readAt: 1_000, newest: null });
 
       expect(titles(cache)).toEqual(['Recycling']);
       expect(cache.getSnapshot().savedAt).toBe(1_000);
+    });
+
+    it('saves nothing for a write the backend refuses', async () => {
+      const keeper = controlledKeeper();
+      const backend = controlledSource([task('1', 'Bins')]);
+      const cache = new CachedCollection(backend.source, keeper.keeper);
+      cache.subscribe(() => undefined);
+      await backend.finishRead();
+      vi.mocked(keeper.keeper.save).mockClear();
+
+      const update = cache.update('1', { title: 'Recycling' });
+      await backend.finishWrite(false);
+      await expect(update).rejects.toThrow('refused');
+
+      expect(keeper.keeper.save).not.toHaveBeenCalled();
+      expect(titles(cache)).toEqual(['Bins']);
     });
 
     it('saves what a read returns and what a write confirms, never an edit on its way', async () => {
