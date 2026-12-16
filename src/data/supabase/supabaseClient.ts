@@ -81,6 +81,7 @@ export function storedUserId(url: string | undefined = import.meta.env.VITE_SUPA
 
 let recoveryLink = false;
 let linkError: string | null = null;
+let emailLink = false;
 
 /**
  * Reads what an email link brought back in the URL hash. This has to happen
@@ -91,12 +92,23 @@ function readEmailLink(): void {
   const params = new URLSearchParams(window.location.hash.slice(1));
   recoveryLink = params.get('type') === 'recovery';
   linkError = params.get('error_description');
+  // Also a sign-up confirmation, which carries a session in the hash.
+  emailLink = recoveryLink || linkError !== null || params.has('access_token');
 
   // The client leaves an error hash in place, so clear it to stop it
   // reappearing on reload.
   if (linkError !== null) {
     history.replaceState(null, '', window.location.pathname + window.location.search);
   }
+}
+
+/**
+ * Whether this page load came from an email link (recovery, sign-up
+ * confirmation, or a failed link). Unlike the take functions, it is not
+ * consumed.
+ */
+export function hadEmailLink(): boolean {
+  return emailLink;
 }
 
 /** True once, if the page was opened from a password reset email. */

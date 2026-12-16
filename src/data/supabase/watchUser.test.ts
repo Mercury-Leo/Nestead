@@ -24,9 +24,9 @@ function fakeClient(answer: () => Promise<{ data: { session: Session | null }; e
 
 const session = (id: string): Session => ({ user: { id } }) as Session;
 
-async function watch(client: SupabaseClient, stored: string | null): Promise<Array<string | null>> {
+async function watch(client: SupabaseClient, stored: string | null, emailLink = false): Promise<Array<string | null>> {
   const seen: Array<string | null> = [];
-  createSupabaseAccount(client, () => stored).watchUser((userId) => seen.push(userId));
+  createSupabaseAccount(client, () => stored, () => emailLink).watchUser((userId) => seen.push(userId));
   await new Promise((resolve) => setTimeout(resolve, 0));
   return seen;
 }
@@ -42,12 +42,30 @@ describe('watchUser', () => {
     const refused = new AuthApiError('Invalid Refresh Token: Already Used', 400, 'refresh_token_already_used');
     const { client } = fakeClient(async () => ({ data: { session: null }, error: refused }));
 
-    expect(await watch(client, 'user-1')).toEqual([null]);
+    expect(await watch(client, 'user-1')).toEqual(['user-1', null]);
   });
 
   it('reports a fresh session, and signed out when nothing is stored', async () => {
     expect(await watch(fakeClient(async () => ({ data: { session: session('user-2') }, error: null })).client, 'user-2')).toEqual(['user-2']);
     expect(await watch(fakeClient(async () => ({ data: { session: null }, error: null })).client, null)).toEqual([null]);
+  });
+
+  it('names the stored user before getSession answers', async () => {
+    const { client } = fakeClient(() => new Promise(() => undefined));
+
+    expect(await watch(client, 'user-1')).toEqual(['user-1']);
+  });
+
+  it('waits for getSession when nothing is stored', async () => {
+    const { client } = fakeClient(() => new Promise(() => undefined));
+
+    expect(await watch(client, null)).toEqual([]);
+  });
+
+  it('does not name the stored user early when the page came from an email link', async () => {
+    const { client } = fakeClient(() => new Promise(() => undefined));
+
+    expect(await watch(client, 'user-1', true)).toEqual([]);
   });
 
   it('ignores INITIAL_SESSION, which repeats the first answer as null while a refresh fails, but not later changes', async () => {

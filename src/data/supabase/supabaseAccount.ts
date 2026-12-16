@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Account, Family } from '../types';
 import { toAiStatus } from './aiStatus';
 import { requireSession } from './signedIn';
-import { getRememberMe, getSupabaseClient, setRememberMe, storedUserId, takeLinkError, takeRecoveryLink } from './supabaseClient';
+import { getRememberMe, getSupabaseClient, hadEmailLink, setRememberMe, storedUserId, takeLinkError, takeRecoveryLink } from './supabaseClient';
 import { createSupabaseStore } from './supabaseStore';
 
 /**
@@ -23,6 +23,7 @@ function fail(error: { message: string } | null): void {
 export function createSupabaseAccount(
   client: SupabaseClient = getSupabaseClient(),
   storedUser: () => string | null = storedUserId,
+  carriesEmailLink: () => boolean = hadEmailLink,
 ): Account {
   async function readFamily(familyId: string): Promise<Family> {
     await requireSession(client);
@@ -34,17 +35,34 @@ export function createSupabaseAccount(
   return {
     watchUser(onChange) {
       let active = true;
+      // The user named before getSession() answered, if any. getSession() waits
+      // for supabase-js's start-up, which refreshes a token that is near expiry;
+      // offline that retries for about 25 s (33 s on a hung connection) before
+      // failing. So a launch names the user this device holds at once, and the
+      // session opens its saved copy meanwhile. Not when the page came from an
+      // email link: that session is about to be replaced or put into recovery,
+      // and the stored user may not be the link's user.
+      let early: string | undefined;
+      const stored = carriesEmailLink() ? null : storedUser();
+      if (stored !== null) {
+        early = stored;
+        queueMicrotask(() => {
+          if (active) onChange(stored, false);
+        });
+      }
+      // Reports what getSession() settled on, unless it is the user already named.
+      const settle = (userId: string | null) => {
+        if (active && userId !== early) onChange(userId, false);
+      };
       // A session this device holds but cannot renew for want of a connection
       // is still this person's: their reads fail and are retried until it
       // renews, rather than sending them to sign in again. A refresh the
       // server refused is not retryable, so that still signs them out.
       void client.auth.getSession().then(
         ({ data, error }) => {
-          if (active) onChange(data.session?.user.id ?? (isAuthRetryableFetchError(error) ? storedUser() : null), false);
+          settle(data.session?.user.id ?? (isAuthRetryableFetchError(error) ? storedUser() : null));
         },
-        () => {
-          if (active) onChange(storedUser(), false);
-        },
+        () => settle(storedUser()),
       );
       const { data } = client.auth.onAuthStateChange((event, session) => {
         // The first answer is getSession()'s above. INITIAL_SESSION repeats it,
