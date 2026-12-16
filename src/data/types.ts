@@ -161,3 +161,16 @@ export interface Account {
   /** The family's rows, uncached: the caller wraps it in withCache(). */
   openStore(familyId: string): DataStore;
 }
+
+/**
+ * A request that failed because the network did, not because the backend
+ * refused it. Adapters throw it for that case only, so the app can say "you're
+ * offline" without blaming the connection for a refusal (cache.ts onUnsaved(),
+ * ../app/UnsavedToast.tsx).
+ */
+export class ConnectionLost extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConnectionLost';
+  }
+}

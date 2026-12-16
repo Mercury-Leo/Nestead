@@ -3,6 +3,7 @@ import { rowsKeeper } from './offline/keeper';
 import type { RowsKeeper } from './offline/keeper';
 import type { CollectionName, SavedCopy } from './offline/savedCopy';
 import { AWAY_MS, onComeBack, retryDelay } from './retry';
+import { ConnectionLost } from './types';
 import type { ChangeListener, Collection, DataStore, Unsubscribe } from './types';
 
 /**
@@ -123,6 +124,19 @@ export function onShowingSaved(listener: () => void): () => void {
   savedListeners.add(listener);
   return () => {
     savedListeners.delete(listener);
+  };
+}
+
+const unsavedListeners = new Set<() => void>();
+
+/**
+ * Calls `listener` whenever a write is undone because the connection was lost
+ * (ConnectionLost), not refused: the shell says "Not saved" (../app/UnsavedToast.tsx).
+ */
+export function onUnsaved(listener: () => void): () => void {
+  unsavedListeners.add(listener);
+  return () => {
+    unsavedListeners.delete(listener);
   };
 }
 
@@ -296,6 +310,10 @@ export class CachedCollection<T extends Base> implements Collection<T> {
       if (!this.loaded) this.landedBeforeLoad.push(landed);
       else this.keeper?.save(this.base, this.baseReadAt);
       return result;
+    } catch (error) {
+      // The finally below undoes it on screen; say why when it was the network.
+      if (error instanceof ConnectionLost) for (const listener of [...unsavedListeners]) listener();
+      throw error;
     } finally {
       if (edit !== null) this.edits.delete(edit);
       this.emit();

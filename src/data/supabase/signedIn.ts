@@ -1,4 +1,6 @@
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { ConnectionLost } from '../types';
 
 /**
  * Throws unless the client holds a session. Without one, supabase-js sends the
@@ -12,7 +14,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  */
 export async function requireSession(client: SupabaseClient): Promise<void> {
   const { data, error } = await client.auth.getSession();
-  if (data.session === null) throw new Error(error === null ? 'Not signed in' : `Not signed in: ${error.message}`);
+  if (data.session !== null) return;
+  const message = error === null ? 'Not signed in' : `Not signed in: ${error.message}`;
+  // A refresh that never reached the server (auth-js's status 0): still signed in, just offline.
+  throw isAuthRetryableFetchError(error) && error.status === 0 ? new ConnectionLost(message) : new Error(message);
 }
 
 /**

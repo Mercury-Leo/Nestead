@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../domain/types';
-import { BACKGROUND_SAVE_MS, CachedCollection, preloadStore, withCache } from './cache';
+import { BACKGROUND_SAVE_MS, CachedCollection, onUnsaved, preloadStore, withCache } from './cache';
 import { runDataStoreContract } from './collection.contract';
 import { createLocalStore } from './local/localStore';
 import { SAVE_EVERY_MS, rowsKeeper } from './offline/keeper';
 import type { RowsKeeper } from './offline/keeper';
 import { memoryCopies, memoryShelf } from './offline/memoryCopy';
 import type { SavedCopy, SavedRows } from './offline/savedCopy';
+import { ConnectionLost } from './types';
 import type { ChangeListener, Collection } from './types';
 
 // The cache must be invisible: a cached backend passes the same contract.
@@ -46,12 +47,12 @@ function task(id: string, title: string, updatedAt = '2026-09-27T10:00:00.000Z')
 function controlledSource(initial: Task[]) {
   let rows = initial;
   const reads: Array<{ resolve: (rows: Task[]) => void; reject: (error: Error) => void }> = [];
-  const writes: Array<{ succeed: () => void; fail: () => void }> = [];
+  const writes: Array<{ succeed: () => void; fail: (error?: Error) => void }> = [];
   const listeners = new Set<ChangeListener>();
 
   const later = <R>(result: () => R): Promise<R> =>
     new Promise<R>((resolve, reject) => {
-      writes.push({ succeed: () => resolve(result()), fail: () => reject(new Error('refused')) });
+      writes.push({ succeed: () => resolve(result()), fail: (error) => reject(error ?? new Error('refused')) });
     });
 
   const source: Collection<Task> = {
@@ -87,10 +88,11 @@ function controlledSource(initial: Task[]) {
       await flush();
     },
     pendingReads: () => reads.length,
-    finishWrite: async (ok = true) => {
+    /** Confirms the oldest write, or refuses it (with `error`, or a plain refusal). */
+    finishWrite: async (ok = true, error?: Error) => {
       const write = writes.shift();
       if (ok) write?.succeed();
-      else write?.fail();
+      else write?.fail(error);
       await flush();
     },
     notify: () => listeners.forEach((listener) => listener()),
@@ -207,6 +209,27 @@ describe('CachedCollection', () => {
     await expect(update).rejects.toThrow('refused');
     await expect(remove).rejects.toThrow('refused');
     expect(titles(cache)).toEqual(['Bins', 'Dishes']);
+  });
+
+  it('says a write was undone for want of a connection, and not when the backend refused it', async () => {
+    const heard = vi.fn();
+    const stop = onUnsaved(heard);
+    const backend = controlledSource([task('1', 'Bins')]);
+    const cache = new CachedCollection(backend.source);
+    cache.subscribe(() => undefined);
+    await backend.finishRead();
+
+    const offline = cache.update('1', { title: 'Recycling' });
+    await backend.finishWrite(false, new ConnectionLost('tasks.update: TypeError: Failed to fetch'));
+    await expect(offline).rejects.toBeInstanceOf(ConnectionLost);
+    expect(titles(cache)).toEqual(['Bins']);
+    expect(heard).toHaveBeenCalledTimes(1);
+
+    const refused = cache.update('1', { title: 'Recycling' });
+    await backend.finishWrite(false);
+    await expect(refused).rejects.toThrow('refused');
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
   });
 
   it('says when no write is on its way, refused ones included, for a reload to wait on', async () => {

@@ -37,6 +37,9 @@ export function preloadCollection<T extends Base>(collection: Collection<T>): vo
 /** Resolves once no write is on its way to the backend, in any collection (cache.ts). */
 export { writesSettled };
 
+/** Hears each write undone for want of a connection (cache.ts onUnsaved()). */
+export { onUnsaved } from './cache';
+
 /**
  * Reads again now those of these collections whose read failed, for a
  * screen's Try again (cache.ts retry()). The rest are left alone.

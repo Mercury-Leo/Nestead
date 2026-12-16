@@ -1,5 +1,7 @@
+import { AuthRetryableFetchError } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
+import { ConnectionLost } from '../types';
 import { createSupabaseAccount } from './supabaseAccount';
 import { createSupabaseStore } from './supabaseStore';
 
@@ -14,7 +16,12 @@ const MAX_ROWS = 1000;
 function fakeClient() {
   const state = {
     session: { access_token: 'token' } as object | null,
+    /** What getSession() says went wrong, with no session. */
+    sessionError: null as Error | null,
     listError: null as { message: string } | null,
+    /** postgrest-js's status: 0 when the request never reached the server. */
+    status: 200,
+    deleteError: null as { message: string } | null,
     requests: [] as string[],
     joined: null as ((status: string) => void) | null,
     /** What every table holds, in id order. */
@@ -24,8 +31,8 @@ function fakeClient() {
   };
   const answer = (from: number, to: number) =>
     state.listError === null
-      ? { data: state.rows.slice(from, Math.min(to + 1, from + MAX_ROWS)), error: null }
-      : { data: null, error: state.listError };
+      ? { data: state.rows.slice(from, Math.min(to + 1, from + MAX_ROWS)), error: null, status: state.status }
+      : { data: null, error: state.listError, status: state.status };
   const refreshSession = vi.fn(async () => ({ data: {}, error: null }));
   const channel = {
     on: () => channel,
@@ -35,7 +42,7 @@ function fakeClient() {
     },
   };
   const client = {
-    auth: { getSession: async () => ({ data: { session: state.session }, error: null }), refreshSession },
+    auth: { getSession: async () => ({ data: { session: state.session }, error: state.sessionError }), refreshSession },
     from: (table: string) => ({
       select: () => ({
         eq: () => {
@@ -57,7 +64,7 @@ function fakeClient() {
         eq: () => ({
           eq: async () => {
             state.requests.push(`delete ${table}`);
-            return { error: null };
+            return { error: state.deleteError, status: state.status };
           },
         }),
       }),
@@ -143,5 +150,43 @@ describe('the Supabase adapter', () => {
     state.joined?.('CHANNEL_ERROR');
     state.joined?.('SUBSCRIBED');
     expect(onChange).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the Supabase adapter when the network fails', () => {
+  const failure = async (promise: Promise<unknown>): Promise<unknown> => promise.then(() => null, (error: unknown) => error);
+
+  it('says a read that never reached the server lost the connection', async () => {
+    const { client, state } = fakeClient();
+    state.listError = { message: 'TypeError: Failed to fetch' };
+    state.status = 0;
+    expect(await failure(createSupabaseStore('f', client).listItems.list())).toBeInstanceOf(ConnectionLost);
+  });
+
+  it('says so for a delete too', async () => {
+    const { client, state } = fakeClient();
+    state.deleteError = { message: 'TypeError: Failed to fetch' };
+    state.status = 0;
+    expect(await failure(createSupabaseStore('f', client).listItems.remove('item'))).toBeInstanceOf(ConnectionLost);
+  });
+
+  it('never blames the connection for a refusal', async () => {
+    const { client, state } = fakeClient();
+    state.listError = { message: 'permission denied for table list_items' };
+    state.status = 403;
+    const error = await failure(createSupabaseStore('f', client).listItems.list());
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(ConnectionLost);
+  });
+
+  it('says a session refresh that could not reach the server lost the connection, and one the server failed did not', async () => {
+    const { client, state } = fakeClient();
+    state.session = null;
+    state.sessionError = new AuthRetryableFetchError('Failed to fetch', 0);
+    expect(await failure(createSupabaseStore('f', client).listItems.list())).toBeInstanceOf(ConnectionLost);
+
+    state.sessionError = new AuthRetryableFetchError('Service Unavailable', 503);
+    expect(await failure(createSupabaseStore('f', client).listItems.list())).not.toBeInstanceOf(ConnectionLost);
+    expect(state.requests).toEqual([]);
   });
 });
