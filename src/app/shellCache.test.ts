@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SHELL_KEY, SHELL_WAIT_MS, buildFile, buildFiles, isAppPage, isBuildFile, openPage, refreshShell, startFiles } from './shellCache';
+import { SHELL_KEY, REST_FILE_MS, SHELL_WAIT_MS, buildFile, buildFiles, isAppPage, isBuildFile, openPage, refreshShell, startFiles } from './shellCache';
 import type { ShellDeps } from './shellCache';
 
 const ORIGIN = 'https://nestead.example';
@@ -215,6 +215,42 @@ describe('keeping the whole build', () => {
     const kept = await refreshShell(deps);
     expect(await cache.keptPage()).toBe(page('v1', ['/assets/Shows-v1.js']));
     expect(await isSettled(kept.rest)).toBe(false);
+    await settle(REST_FILE_MS);
+    expect(await isSettled(kept.rest)).toBe(true);
+  });
+
+  it('leaves a hung file for the next launch and goes on to the next', async () => {
+    serveBuild('v1', ['/assets/a-v1.js', '/assets/b-v1.js']);
+    serve('/assets/a-v1.js', hang);
+
+    const kept = await refreshShell(deps);
+    await settle(REST_FILE_MS - 1);
+    expect(await isSettled(kept.rest)).toBe(false);
+    await settle(1);
+    await kept.rest;
+    expect(cache.kept()).toContain('/assets/b-v1.js');
+    expect(cache.kept()).not.toContain('/assets/a-v1.js');
+  });
+
+  it('answers the launch without waiting for the old build to be cleared', async () => {
+    await keepBuild('v1', ['/assets/Shows-v1.js']);
+    serveBuild('v2', ['/assets/Shows-v2.js']);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const realDelete = cache.delete.bind(cache);
+    cache.delete = async (input) => {
+      await held;
+      return realDelete(input);
+    };
+
+    const opening = openPage(launch(), deps);
+    expect(await (await opening.response).text()).toBe(page('v2', ['/assets/Shows-v2.js']));
+    expect(await isSettled(opening.finished)).toBe(false);
+
+    release();
+    await opening.finished;
+    expect(cache.kept()).not.toContain('/assets/Shows-v1.js');
+    expect(cache.kept()).toContain('/assets/Shows-v2.js');
   });
 });
 

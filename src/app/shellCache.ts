@@ -91,13 +91,34 @@ interface Kept {
   rest: Promise<void>;
 }
 
-/** Fetches files not kept yet, one at a time; one that fails is left for the next launch. */
+/** How long one of the build's other files may take before it is left for the next launch. */
+export const REST_FILE_MS = 30_000;
+
+/** Drops what `wanted` does not name: the files of the copy before. Never rejects. */
+async function sweep(wanted: Set<string>, cache: Cache): Promise<void> {
+  try {
+    const stale = (await cache.keys()).filter((request) => !wanted.has(new URL(request.url).pathname));
+    await Promise.all(stale.map((request) => cache.delete(request)));
+  } catch {
+    // Storage that fails: the old files go on a later launch.
+  }
+}
+
+/**
+ * Fetches files not kept yet, one at a time; one that fails or takes longer
+ * than REST_FILE_MS (a hung connection) is left for the next launch.
+ */
 async function keepRest(files: string[], cache: Cache, deps: ShellDeps): Promise<void> {
   for (const file of files) {
     try {
       if ((await cache.match(file)) !== undefined) continue;
-      const fetched = await deps.fetch(file);
-      if (fetched.ok) await cache.put(file, fetched);
+      const late = deps.wait(REST_FILE_MS).then(() => 'late' as const);
+      const store = deps.fetch(file).then(async (fetched) => {
+        if (fetched.ok) await cache.put(file, fetched);
+        return 'done' as const;
+      });
+      store.catch(() => undefined);
+      await Promise.race([store, late]);
     } catch {
       // Offline again, or storage full: the next launch tries the rest.
     }
@@ -106,8 +127,8 @@ async function keepRest(files: string[], cache: Cache, deps: ShellDeps): Promise
 
 /**
  * Keeps the server's page once every file it starts with is kept too, then
- * drops the files of the copy before. Resolves to the page to open, with the
- * rest of its build still coming (Kept.rest). Rejects when the page or a start
+ * drops the files of the copy before, behind it. Resolves to the page to open,
+ * with the sweep and the rest of its build still coming (Kept.rest). Rejects when the page or a start
  * file could not be fetched, or the server sent something that is not the
  * app (an error page), and then keeps nothing new.
  */
@@ -131,10 +152,8 @@ async function keep(response: Response, cache: Cache, deps: ShellDeps): Promise<
 
   const later = buildFiles(html).filter((file) => !files.includes(file));
   const wanted = new Set([SHELL_KEY, ...files, ...later]);
-  for (const request of await cache.keys()) {
-    if (!wanted.has(new URL(request.url).pathname)) await cache.delete(request);
-  }
-  return { response, rest: keepRest(later, cache, deps) };
+  // The page opens without waiting on the old build's sweep: it runs ahead of the rest.
+  return { response, rest: sweep(wanted, cache).then(() => keepRest(later, cache, deps)) };
 }
 
 export interface Opening {
