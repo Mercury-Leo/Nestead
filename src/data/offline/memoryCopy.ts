@@ -3,6 +3,12 @@ import type { Family } from '../types';
 import type { CollectionName, SavedCopies, SavedCopy, SavedRows } from './savedCopy';
 import { ROW_SHAPE } from './savedCopy';
 
+/** A saved record with the row shape of the build that saved it, as indexedDbCopy.ts stores it. */
+export interface Stamped<T> {
+  shape: string;
+  value: T;
+}
+
 /**
  * A device's storage, in memory: what memoryCopies() reads and writes. Shared
  * between calls the way storage is between launches, so a test can save,
@@ -11,8 +17,8 @@ import { ROW_SHAPE } from './savedCopy';
 export interface MemoryShelf {
   user: string | null;
   shape: string | null;
-  family: Family | null;
-  rows: Map<string, SavedRows<unknown>>;
+  family: Stamped<Family> | null;
+  rows: Map<string, Stamped<SavedRows<unknown>>>;
   photos: Map<string, Blob>;
 }
 
@@ -34,25 +40,31 @@ export function memoryCopies(shelf: MemoryShelf = memoryShelf(), shape: string =
   let generation = 0;
   let openFor: string | null = null;
 
+  // Only a build of the row shape that saved a record reads it: an older
+  // build's tab, still saving after a newer one emptied the shelf, must not
+  // reach the newer one's screens.
+  const ours = <T>(kept: Stamped<T> | null | undefined): T | null =>
+    kept === null || kept === undefined || kept.shape !== shape ? null : structuredClone(kept.value);
+  const stamp = <T>(value: T): Stamped<T> => ({ shape, value: structuredClone(value) });
+
   // Rows and the family are cloned in and out, as storage would: changing
   // what was saved or read must not change the copy.
   const handle = (given: number): SavedCopy => ({
     async rows<T extends Base>(familyId: string, name: CollectionName): Promise<SavedRows<T> | null> {
       if (given !== generation) return null;
-      const saved = shelf.rows.get(key(familyId, name));
-      return saved === undefined ? null : (structuredClone(saved) as SavedRows<T>);
+      return ours(shelf.rows.get(key(familyId, name))) as SavedRows<T> | null;
     },
     async saveRows(familyId, name, saved) {
       if (given !== generation) return;
-      shelf.rows.set(key(familyId, name), structuredClone(saved));
+      shelf.rows.set(key(familyId, name), stamp(saved));
     },
     async family() {
       if (given !== generation) return null;
-      return shelf.family === null ? null : structuredClone(shelf.family);
+      return ours(shelf.family);
     },
     async saveFamily(family) {
       if (given !== generation) return;
-      shelf.family = structuredClone(family);
+      shelf.family = stamp(family);
     },
     async photo(id) {
       if (given !== generation) return null;

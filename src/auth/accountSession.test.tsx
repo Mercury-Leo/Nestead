@@ -441,11 +441,11 @@ describe('AccountSession with a device copy', () => {
     const page = await render(fake.account, <SignedIn />, memoryCopies(shelf));
     await act(async () => fake.signInAs('u-sam'));
     await settle();
-    expect(shelf.family).toEqual(levis);
+    expect(shelf.family?.value).toEqual(levis);
 
     await act(async () => page.querySelector<HTMLButtonElement>('button[type="button"]')!.click());
     await settle();
-    expect(shelf.family?.joinCode).toBe('CODE2');
+    expect(shelf.family?.value.joinCode).toBe('CODE2');
 
     await act(() => fake.account.signOut());
     await settle();

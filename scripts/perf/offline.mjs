@@ -122,10 +122,11 @@ const SEED = `(async () => {
   const meta = transaction.objectStore('meta');
   meta.put(data.user, 'user');
   meta.put(data.shape, 'shape');
-  meta.put(data.family, 'family');
+  // Each rows record and the family carry the row shape that saved them (indexedDbCopy.ts).
+  meta.put({ shape: data.shape, value: data.family }, 'family');
   for (const [name, list] of Object.entries(data.rows)) {
     const newest = list.reduce((max, row) => (max === null || row.updatedAt > max ? row.updatedAt : max), null);
-    transaction.objectStore('rows').put({ rows: list, readAt, newest }, data.family.id + '/' + name);
+    transaction.objectStore('rows').put({ shape: data.shape, value: { rows: list, readAt, newest } }, data.family.id + '/' + name);
   }
   transaction.objectStore('photos').put({ type: 'image/jpeg', bytes }, data.photoId);
   await new Promise((ok, fail) => { transaction.oncomplete = ok; transaction.onerror = () => fail(transaction.error); });

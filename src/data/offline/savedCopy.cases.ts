@@ -92,6 +92,24 @@ export function runSavedCopyCases(name: string, device: () => Launch): void {
       expect(await later.family()).toBeNull();
     });
 
+    it('a build of other row types never reads what an older build, still open, saves after it', async () => {
+      const launch = device();
+      const older = await launch('shape-1').open('u1');
+      const newer = await launch('shape-2').open('u1');
+      await older.saveRows('f1', 'tasks', saved('Bins'));
+      await older.saveFamily(FAMILY);
+      expect(await newer.rows('f1', 'tasks')).toBeNull();
+      expect(await newer.family()).toBeNull();
+      const relaunched = await launch('shape-2').open('u1');
+      expect(await relaunched.rows('f1', 'tasks')).toBeNull();
+      expect(await relaunched.family()).toBeNull();
+
+      await newer.saveRows('f1', 'tasks', saved('Dishes'));
+      await newer.saveFamily(FAMILY);
+      expect(await relaunched.rows('f1', 'tasks')).toEqual(saved('Dishes'));
+      expect(await relaunched.family()).toEqual(FAMILY);
+    });
+
     it("deletes the first user's copy when another opens one", async () => {
       const launch = device();
       const first = await launch().open('u1');

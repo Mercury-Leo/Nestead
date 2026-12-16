@@ -7,14 +7,19 @@ import { ROW_SHAPE, noSavedCopy } from './savedCopy';
  * The device copy in IndexedDB: database `nestead-copy`, apart from the demo
  * backend's `nestead-photos` (../local/localPhotos.ts).
  *
- *   * `rows`: SavedRows by `<familyId>/<collection>`.
+ *   * `rows`: `{ shape, value }` by `<familyId>/<collection>`, the value a
+ *     SavedRows.
  *   * `photos`: `{ type, bytes }` by photo id. Bytes rather than a Blob: an
  *     ArrayBuffer stores the same in every browser and in tests.
  *   * `meta`: `user` (whose copy it is), `shape` (ROW_SHAPE when it was
- *     saved) and `family`.
+ *     opened) and `family` (`{ shape, value }`, the value a Family).
  *
  * It holds one user's copy at a time: opening it for another user, or under
- * other row types, empties every store first. A failure anywhere (no
+ * other row types, empties every store first. Each rows record and the family
+ * also carry the row shape of the build that saved them, and only a build of
+ * that shape reads them: a tab of an older build left open after a newer one
+ * emptied the copy still saves, and its rows must never reach the newer
+ * build's screens. A failure anywhere (no
  * IndexedDB, storage full, a database the browser cannot open) is logged and
  * read as "nothing kept", so the app opens as it would without a copy.
  */
@@ -27,6 +32,12 @@ type StoreName = (typeof STORES)[number];
 interface KeptPhoto {
   type: string;
   bytes: ArrayBuffer;
+}
+
+/** A saved record with the row shape of the build that saved it. */
+interface Stamped<T> {
+  shape: string;
+  value: T;
 }
 
 export function indexedDbCopies(factory: IDBFactory | undefined = globalThis.indexedDB, shape: string = ROW_SHAPE): SavedCopies {
@@ -133,18 +144,22 @@ export function indexedDbCopies(factory: IDBFactory | undefined = globalThis.ind
 
   const rowsKey = (familyId: string, name: CollectionName): string => `${familyId}/${name}`;
 
+  /** What `kept` holds if a build of this row shape saved it, else null. */
+  const ours = <T>(kept: Stamped<T> | undefined): T | null => (kept?.shape === shape ? kept.value : null);
+  const stamp = <T>(value: T): Stamped<T> => ({ shape, value });
+
   const handle = (given: number): SavedCopy => ({
     rows<T extends Base>(familyId: string, name: CollectionName): Promise<SavedRows<T> | null> {
-      return quietly('read rows', async () => (await get<SavedRows<T>>('rows', rowsKey(familyId, name), given)) ?? null, null);
+      return quietly('read rows', async () => ours(await get<Stamped<SavedRows<T>>>('rows', rowsKey(familyId, name), given)), null);
     },
     saveRows(familyId, name, saved) {
-      return quietly('save rows', () => put('rows', rowsKey(familyId, name), saved, given), undefined);
+      return quietly('save rows', () => put('rows', rowsKey(familyId, name), stamp(saved), given), undefined);
     },
     family() {
-      return quietly('read the family', async () => (await get<Family>('meta', 'family', given)) ?? null, null);
+      return quietly('read the family', async () => ours(await get<Stamped<Family>>('meta', 'family', given)), null);
     },
     saveFamily(family) {
-      return quietly('save the family', () => put('meta', 'family', family, given), undefined);
+      return quietly('save the family', () => put('meta', 'family', stamp(family), given), undefined);
     },
     photo(id) {
       return quietly(
