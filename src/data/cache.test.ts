@@ -579,3 +579,78 @@ describe('CachedCollection', () => {
     });
   });
 });
+
+describe('showingSavedSince', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** A fresh copy of the module: collections other cases left open would count. */
+  async function freshCache() {
+    vi.resetModules();
+    return import('./cache');
+  }
+
+  it('stays null when fresh rows replace the saved ones quickly', async () => {
+    const { CachedCollection, SAVED_GRACE_MS, showingSavedSince } = await freshCache();
+    const backend = controlledSource([task('1', 'Bins')]);
+    const cache = new CachedCollection(backend.source, keeperOf(await savedCopyWith([task('1', 'Bins')], 1_000)));
+    cache.subscribe(() => undefined);
+    await settleSaved();
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await backend.finishRead();
+    await vi.advanceTimersByTimeAsync(SAVED_GRACE_MS);
+    expect(showingSavedSince()).toBeNull();
+  });
+
+  it('gives when the saved rows were read once their read has failed', async () => {
+    const { CachedCollection, showingSavedSince } = await freshCache();
+    const backend = controlledSource([]);
+    const cache = new CachedCollection(backend.source, keeperOf(await savedCopyWith([task('1', 'Bins')], 1_000)));
+    cache.subscribe(() => undefined);
+    await settleSaved();
+    expect(showingSavedSince()).toBeNull();
+
+    await backend.failRead();
+    expect(showingSavedSince()).toBe(1_000);
+  });
+
+  it('gives it once a read has been out for SAVED_GRACE_MS, and clears when the read lands', async () => {
+    const { CachedCollection, SAVED_GRACE_MS, showingSavedSince } = await freshCache();
+    const backend = controlledSource([task('1', 'Bins')]);
+    const cache = new CachedCollection(backend.source, keeperOf(await savedCopyWith([task('1', 'Bins')], 1_000)));
+    cache.subscribe(() => undefined);
+    await settleSaved();
+
+    await vi.advanceTimersByTimeAsync(SAVED_GRACE_MS - 1);
+    expect(showingSavedSince()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(showingSavedSince()).toBe(1_000);
+
+    await backend.finishRead();
+    expect(showingSavedSince()).toBeNull();
+  });
+
+  it('gives the oldest of several, and tells its listeners', async () => {
+    const { CachedCollection, onShowingSaved, showingSavedSince } = await freshCache();
+    const heard = vi.fn();
+    onShowingSaved(heard);
+    const older = controlledSource([]);
+    const newer = controlledSource([]);
+    new CachedCollection(older.source, keeperOf(await savedCopyWith([task('1', 'Bins')], 1_000))).subscribe(() => undefined);
+    new CachedCollection(newer.source, keeperOf(await savedCopyWith([task('2', 'Dishes')], 2_000))).subscribe(() => undefined);
+    await settleSaved();
+
+    await newer.failRead();
+    expect(showingSavedSince()).toBe(2_000);
+    await older.failRead();
+    expect(showingSavedSince()).toBe(1_000);
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+});

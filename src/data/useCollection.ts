@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Base } from '../domain/types';
-import { cacheOf, writesSettled } from './cache';
+import { cacheOf, onShowingSaved, showingSavedSince, writesSettled } from './cache';
 import type { Rows } from './cache';
 import type { Collection } from './types';
 
@@ -46,4 +46,13 @@ export function retryCollections(...collections: Array<Collection<Base>>): void 
     const cache = cacheOf(collection);
     if (cache.getSnapshot().failed) cache.retry();
   }
+}
+
+/**
+ * When the oldest of this device's saved rows on show were read, while a
+ * collection shows them because its read failed or is slow; else null
+ * (cache.ts showingSavedSince()). For the offline banner.
+ */
+export function useShowingSavedSince(): number | null {
+  return useSyncExternalStore(onShowingSaved, showingSavedSince);
 }

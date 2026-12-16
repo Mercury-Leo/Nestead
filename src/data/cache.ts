@@ -68,7 +68,11 @@ const LINGER_MS = 30_000;
 interface Rereadable {
   retry: () => void;
   refresh: () => void;
+  savedOnShow: (now: number) => number | null;
 }
+
+/** How long saved rows may stand in for a read before the offline banner says so. */
+export const SAVED_GRACE_MS = 4_000;
 
 /** Collections being watched or preloaded: their rows are on show, or about to be. */
 const open = new Set<Rereadable>();
@@ -86,6 +90,40 @@ const onSettled: Array<() => void> = [];
 export function writesSettled(): Promise<void> {
   if (writing === 0) return Promise.resolve();
   return new Promise((resolve) => onSettled.push(resolve));
+}
+
+let savedSince: number | null = null;
+const savedListeners = new Set<() => void>();
+
+/** Works out showingSavedSince() again, and tells listeners if it changed. */
+function updateSavedSince(): void {
+  const now = Date.now();
+  let oldest: number | null = null;
+  for (const cache of open) {
+    const since = cache.savedOnShow(now);
+    if (since !== null && (oldest === null || since < oldest)) oldest = since;
+  }
+  if (oldest === savedSince) return;
+  savedSince = oldest;
+  for (const listener of [...savedListeners]) listener();
+}
+
+/**
+ * When the oldest saved rows on show were read (ms since the epoch), while
+ * any open collection shows this device's copy because its read failed or
+ * has been out longer than SAVED_GRACE_MS; null otherwise. The offline banner
+ * reads it (../app/OfflineBanner.tsx).
+ */
+export function showingSavedSince(): number | null {
+  return savedSince;
+}
+
+/** Calls `listener` whenever showingSavedSince() changes. Returns the way to stop. */
+export function onShowingSaved(listener: () => void): () => void {
+  savedListeners.add(listener);
+  return () => {
+    savedListeners.delete(listener);
+  };
 }
 
 /**
@@ -166,7 +204,7 @@ export class CachedCollection<T extends Base> implements Collection<T> {
   /** Set while base holds rows from the device copy that no read has replaced yet. */
   private savedAt: number | null = null;
   /** When those saved rows went on show (Date.now()). */
-  savedShownAt = 0;
+  private savedShownAt = 0;
   private loadingSaved = false;
   /** Writes confirmed before anything loaded, laid over saved rows that arrive after them. */
   private landedBeforeLoad: Edit<T>[] = [];
@@ -291,6 +329,7 @@ export class CachedCollection<T extends Base> implements Collection<T> {
         this.cancelRetry();
         open.delete(this);
         failing.delete(this);
+        updateSavedSince();
       }
     }, LINGER_MS);
   }
@@ -380,6 +419,8 @@ export class CachedCollection<T extends Base> implements Collection<T> {
         this.savedAt = saved.readAt;
         this.savedShownAt = Date.now();
         this.emit();
+        // The banner shows if no read has replaced them by then.
+        setTimeout(updateSavedSince, SAVED_GRACE_MS);
       });
   }
 
@@ -397,6 +438,12 @@ export class CachedCollection<T extends Base> implements Collection<T> {
       });
     }
     return this.keeping;
+  }
+
+  /** savedAt while saved rows stand in for a read that failed or is past SAVED_GRACE_MS; else null. */
+  savedOnShow(now: number): number | null {
+    if (this.savedAt === null) return null;
+    return this.failed || now - this.savedShownAt >= SAVED_GRACE_MS ? this.savedAt : null;
   }
 
   private async saveFresh(maxAgeMs: number): Promise<void> {
@@ -418,6 +465,7 @@ export class CachedCollection<T extends Base> implements Collection<T> {
     for (const edit of this.edits) rows = edit(rows);
     this.snapshot = { rows, loaded: this.loaded, failed: this.failed, savedAt: this.savedAt };
     for (const listener of [...this.listeners]) listener();
+    updateSavedSince();
   }
 }
 
