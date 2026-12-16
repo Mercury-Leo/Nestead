@@ -1,6 +1,8 @@
-import type { Base, NewRow } from '../domain/types';
+import type { Base, NewRow, Recipe } from '../domain/types';
 import { rowsKeeper } from './offline/keeper';
 import type { RowsKeeper } from './offline/keeper';
+import { withKeptPhotos } from './offline/keptPhotos';
+import { noSavedCopy } from './offline/savedCopy';
 import type { CollectionName, SavedCopy } from './offline/savedCopy';
 import { AWAY_MS, onComeBack, retryDelay } from './retry';
 import { ConnectionLost } from './types';
@@ -507,22 +509,31 @@ export function cacheOf<T extends Base>(collection: Collection<T>): CachedCollec
  * backend, which lives on the device already), nothing is saved.
  */
 export function withCache(store: DataStore, copy: SavedCopy | null = null): DataStore {
-  const cached = <T extends Base>(collection: Collection<T>, name: CollectionName): CachedCollection<T> =>
-    new CachedCollection(collection, copy === null ? null : rowsKeeper<T>(copy, store.familyId, name));
+  // A session that keeps nothing (noSavedCopy) is the same as having no copy.
+  const kept = copy === noSavedCopy ? null : copy;
+  const cached = <T extends Base>(collection: Collection<T>, name: CollectionName, afterSave?: (rows: T[]) => void): CachedCollection<T> =>
+    new CachedCollection(collection, kept === null ? null : rowsKeeper<T>(kept, store.familyId, name, afterSave));
   return {
     familyId: store.familyId,
     members: cached(store.members, 'members'),
     columns: cached(store.columns, 'columns'),
     tasks: cached(store.tasks, 'tasks'),
     taskCompletions: cached(store.taskCompletions, 'taskCompletions'),
-    recipes: cached(store.recipes, 'recipes'),
+    // Kept photos no saved recipe names any more are dropped with each save.
+    recipes: cached(store.recipes, 'recipes', (rows) => void kept?.dropPhotos(photoIdsOf(rows)).catch(() => undefined)),
     dietProfiles: cached(store.dietProfiles, 'dietProfiles'),
     listItems: cached(store.listItems, 'listItems'),
     listGroups: cached(store.listGroups, 'listGroups'),
     shows: cached(store.shows, 'shows'),
     addresses: cached(store.addresses, 'addresses'),
-    photos: store.photos,
+    photos: kept === null ? store.photos : withKeptPhotos(store.photos, kept),
   };
+}
+
+function photoIdsOf(recipes: readonly Recipe[]): Set<string> {
+  const ids = new Set<string>();
+  for (const recipe of recipes) if (recipe.photoId !== undefined) ids.add(recipe.photoId);
+  return ids;
 }
 
 /** How long after sign-in the pages sign-in does not read are saved for offline use. */

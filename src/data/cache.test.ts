@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Task } from '../domain/types';
-import { BACKGROUND_SAVE_MS, CachedCollection, onUnsaved, preloadStore, withCache } from './cache';
+import type { Base, Recipe, Task } from '../domain/types';
+import { BACKGROUND_SAVE_MS, CachedCollection, cacheOf, onUnsaved, preloadStore, withCache } from './cache';
 import { runDataStoreContract } from './collection.contract';
 import { createLocalStore } from './local/localStore';
 import { SAVE_EVERY_MS, rowsKeeper } from './offline/keeper';
 import type { RowsKeeper } from './offline/keeper';
 import { memoryCopies, memoryShelf } from './offline/memoryCopy';
+import { noSavedCopy } from './offline/savedCopy';
 import type { SavedCopy, SavedRows } from './offline/savedCopy';
 import { ConnectionLost } from './types';
 import type { ChangeListener, Collection } from './types';
@@ -568,6 +569,37 @@ describe('CachedCollection', () => {
       vi.advanceTimersByTime(1_000);
       await backend.finishRead();
       expect(keeper.keeper.save).toHaveBeenCalledWith([], expect.any(Number));
+    });
+
+    it('drops kept photos no recipe names once the recipes are saved', async () => {
+      vi.useFakeTimers();
+      const copy = await memoryCopies().open('u1');
+      await copy.savePhoto('f/a.jpg', new Blob(['a']));
+      await copy.savePhoto('f/b.jpg', new Blob(['b']));
+      const recipes = [{ ...task('r1', 'Soup'), photoId: 'f/a.jpg' }] as unknown as Recipe[];
+      const store = withCache(
+        {
+          ...createLocalStore('f'),
+          recipes: { list: async () => recipes, create: vi.fn(), update: vi.fn(), remove: vi.fn(), subscribe: () => () => undefined },
+        },
+        copy,
+      );
+
+      store.recipes.subscribe(() => undefined);
+      await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
+
+      expect(await copy.photo('f/a.jpg')).not.toBeNull();
+      expect(await copy.photo('f/b.jpg')).toBeNull();
+    });
+
+    it('treats the no-op copy as no copy: photos unwrapped, collections not kept', async () => {
+      const backend = createLocalStore('f-none');
+      const list = vi.spyOn(backend.shows, 'list');
+      const store = withCache(backend, noSavedCopy);
+
+      expect(store.photos).toBe(backend.photos);
+      await cacheOf<Base>(store.shows).keepSaved(60_000);
+      expect(list).not.toHaveBeenCalled();
     });
 
     it('reads and saves a collection nobody opened when its copy is missing or old, once', async () => {
