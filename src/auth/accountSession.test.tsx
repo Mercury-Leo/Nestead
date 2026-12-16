@@ -1,7 +1,10 @@
 import { act, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLocalStore } from '../data/local/localStore';
+import { memoryCopies, memoryShelf } from '../data/offline/memoryCopy';
+import type { MemoryShelf } from '../data/offline/memoryCopy';
+import type { SavedCopies } from '../data/offline/savedCopy';
 import type { Account, ChangeListener, Collection, Family } from '../data/types';
 import type { Member, NewRow } from '../domain/types';
 import { LocaleProvider, i18n } from '../i18n';
@@ -18,11 +21,14 @@ import { useSession } from './session';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** Members keyed by user id, which the local store cannot do: it picks ids itself. */
-function memberCollection(rows: Member[]): Collection<Member> {
+function memberCollection(rows: Member[], offline: () => boolean = () => false): Collection<Member> {
   const listeners = new Set<ChangeListener>();
   const notify = (): void => listeners.forEach((listener) => listener());
   return {
-    list: async () => [...rows],
+    list: async () => {
+      if (offline()) throw new Error('Failed to fetch');
+      return [...rows];
+    },
     create: async () => {
       throw new Error('members are added by joining');
     },
@@ -43,13 +49,15 @@ function memberCollection(rows: Member[]): Collection<Member> {
   };
 }
 
-function fakeAccount(options: { recovery?: boolean } = {}) {
+function fakeAccount(options: { recovery?: boolean; remember?: boolean } = {}) {
   let userId: string | null = null;
   let watcher: ((userId: string | null, recovery: boolean) => void) | null = null;
   const families = new Map<string, Family>();
   const members: Member[] = [];
   let codes = 0;
   let membershipFailures = 0;
+  let offline = false;
+  let membershipGate: Promise<void> | null = null;
 
   const addMember = (familyId: string, name: string): void => {
     members.push({ id: userId!, familyId, name, color: '#4f8ef7', createdAt: '', updatedAt: '' });
@@ -65,7 +73,7 @@ function fakeAccount(options: { recovery?: boolean } = {}) {
     },
     takeRecoveryLink: () => options.recovery === true,
     takeLinkError: () => null,
-    rememberMe: () => true,
+    rememberMe: () => options.remember !== false,
     signIn: async () => {},
     signUp: async () => 'signedIn',
     sendPasswordReset: async () => {},
@@ -75,6 +83,8 @@ function fakeAccount(options: { recovery?: boolean } = {}) {
       watcher?.(null, false);
     },
     async readMembership(id) {
+      if (membershipGate !== null) await membershipGate;
+      if (offline) throw new Error('Failed to fetch');
       if (membershipFailures > 0) {
         membershipFailures -= 1;
         throw new Error('Failed to fetch');
@@ -103,7 +113,19 @@ function fakeAccount(options: { recovery?: boolean } = {}) {
     aiStatus: async () => ({ free: { used: 0, limit: 5, left: 5 } }),
     clearAiKey: async () => {},
     setAiModel: async () => {},
-    openStore: (familyId) => ({ ...createLocalStore(familyId), members: memberCollection(members.filter((row) => row.familyId === familyId)) }),
+    openStore: (familyId) => {
+      const local = createLocalStore(familyId);
+      return {
+        ...local,
+        members: memberCollection(
+          members.filter((row) => row.familyId === familyId),
+          () => offline,
+        ),
+        // Offline, setup's read of the columns never answers, as on a dead connection:
+        // a launch that waited on setup would never open.
+        columns: { ...local.columns, list: () => (offline ? new Promise<never>(() => undefined) : local.columns.list()) },
+      };
+    },
   };
 
   return {
@@ -122,6 +144,21 @@ function fakeAccount(options: { recovery?: boolean } = {}) {
     /** The next reads of membership fail, as with no connection. */
     failMembership(times: number) {
       membershipFailures = times;
+    },
+    /** Membership and member reads fail from now on, as with no connection. */
+    goOffline() {
+      offline = true;
+    },
+    /** Membership answers only once the returned function is called. */
+    holdMembership(): () => void {
+      let release = (): void => undefined;
+      membershipGate = new Promise<void>((resolve) => {
+        release = () => {
+          membershipGate = null;
+          resolve();
+        };
+      });
+      return () => release();
     },
   };
 }
@@ -150,14 +187,16 @@ function AiToken(): JSX.Element {
 
 let unmount: (() => void) | null = null;
 
-async function render(account: Account, screen: JSX.Element = <SignedIn />): Promise<HTMLElement> {
+async function render(account: Account, screen: JSX.Element = <SignedIn />, copies?: SavedCopies): Promise<HTMLElement> {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   await act(async () => {
     root.render(
       <LocaleProvider>
-        <AccountSession account={account}>{screen}</AccountSession>
+        <AccountSession account={account} copies={copies}>
+          {screen}
+        </AccountSession>
       </LocaleProvider>,
     );
   });
@@ -254,7 +293,6 @@ describe('AccountSession on another backend', () => {
     await act(async () => retry.click());
     await settle();
     expect(page.textContent).toContain('Sam in The Levis with CODE1');
-    vi.restoreAllMocks();
   });
 
   it('tries again by itself when the connection comes back, with the store it began', async () => {
@@ -290,5 +328,101 @@ describe('AccountSession on another backend', () => {
     await act(() => fake.account.signOut());
     await settle();
     expect(document.querySelector('input[type="email"]')).not.toBeNull();
+  });
+});
+
+describe('AccountSession with a device copy', () => {
+  const levis: Family = { id: 'f-1', name: 'The Levis', joinCode: 'CODE1' };
+  const sam: Member = { id: 'u-sam', familyId: 'f-1', name: 'Sam', color: '#4f8ef7', createdAt: '', updatedAt: '' };
+
+  // The offline launch's reads keep failing and retrying, past the end of its test:
+  // each failure warns, so the warnings are held back in every test of the group.
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  /** A device that opened this family as Sam before. */
+  async function savedDevice(family: Family = levis, member: Member = sam): Promise<MemoryShelf> {
+    const shelf = memoryShelf();
+    const copy = await memoryCopies(shelf).open('u-sam');
+    await copy.saveFamily(family);
+    await copy.saveRows(family.id, 'members', { rows: [member], readAt: 1_000, newest: null });
+    return shelf;
+  }
+
+  it('opens the saved family before the backend answers', async () => {
+    const fake = fakeAccount();
+    fake.inFamily('u-sam', 'Sam', 'The Levis');
+    const release = fake.holdMembership();
+    fake.signInAs('u-sam');
+    const page = await render(fake.account, <SignedIn />, memoryCopies(await savedDevice()));
+    await settle();
+    expect(page.textContent).toContain('Sam in The Levis with CODE1');
+
+    release();
+    await settle();
+    expect(page.textContent).toContain('Sam in The Levis with CODE1');
+  });
+
+  it('opens from what the device saved with no connection at all, without waiting on setup', async () => {
+    const fake = fakeAccount();
+    fake.inFamily('u-sam', 'Sam', 'The Levis');
+    fake.goOffline();
+    fake.signInAs('u-sam');
+    const page = await render(fake.account, <SignedIn />, memoryCopies(await savedDevice()));
+    await settle();
+    expect(page.textContent).toContain('Sam in The Levis with CODE1');
+    vi.restoreAllMocks();
+  });
+
+  it('goes to the join screen, and forgets the family, when the backend says the user left', async () => {
+    const fake = fakeAccount();
+    const shelf = await savedDevice();
+    fake.signInAs('u-sam');
+    const page = await render(fake.account, <SignedIn />, memoryCopies(shelf));
+    await settle();
+    expect(page.textContent).toContain(i18n.t('auth.join.subtitleCreate'));
+    expect(shelf.family).toBeNull();
+  });
+
+  it('opens the family the backend names when the user has moved', async () => {
+    const fake = fakeAccount();
+    fake.inFamily('u-sam', 'Sam', 'The Levis');
+    const okafors: Family = { id: 'f-old', name: 'The Okafors', joinCode: 'OLD' };
+    fake.signInAs('u-sam');
+    const page = await render(fake.account, <SignedIn />, memoryCopies(await savedDevice(okafors, { ...sam, familyId: 'f-old' })));
+    await settle();
+    expect(page.textContent).toContain('Sam in The Levis with CODE1');
+  });
+
+  it('keeps nothing for a session that is not remembered, and deletes what was kept', async () => {
+    const fake = fakeAccount({ remember: false });
+    fake.inFamily('u-sam', 'Sam', 'The Levis');
+    const shelf = await savedDevice();
+    fake.signInAs('u-sam');
+    const page = await render(fake.account, <SignedIn />, memoryCopies(shelf));
+    await settle();
+    expect(page.textContent).toContain('Sam in The Levis with CODE1');
+    expect(shelf.family).toBeNull();
+    expect(shelf.user).toBeNull();
+  });
+
+  it('keeps the family for the next launch, a rotated join code included, and deletes it all on signing out', async () => {
+    const fake = fakeAccount();
+    fake.inFamily('u-sam', 'Sam', 'The Levis');
+    const shelf = memoryShelf();
+    const page = await render(fake.account, <SignedIn />, memoryCopies(shelf));
+    await act(async () => fake.signInAs('u-sam'));
+    await settle();
+    expect(shelf.family).toEqual(levis);
+
+    await act(async () => page.querySelector<HTMLButtonElement>('button[type="button"]')!.click());
+    await settle();
+    expect(shelf.family?.joinCode).toBe('CODE2');
+
+    await act(() => fake.account.signOut());
+    await settle();
+    expect(shelf.family).toBeNull();
+    expect(shelf.user).toBeNull();
   });
 });

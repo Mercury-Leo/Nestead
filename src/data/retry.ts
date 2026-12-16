@@ -54,3 +54,33 @@ export function onComeBack(onBack: (awayMs: number) => void): () => void {
     listeners.delete(onBack);
   };
 }
+
+/**
+ * Runs `attempt` until it resolves, waiting retryDelay() after each failure,
+ * or less when the connection or the tab comes back. `stopped()` ends it
+ * quietly, and the promise then never settles. `onError` hears each failure.
+ * The session checks membership this way behind an app opened from the
+ * device copy (../auth/accountSession.tsx).
+ */
+export function retryUntil<T>(attempt: () => Promise<T>, stopped: () => boolean, onError: (error: unknown) => void = () => undefined): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let failures = 0;
+    const go = (): void => {
+      if (stopped()) return;
+      attempt().then(resolve, (error: unknown) => {
+        if (stopped()) return;
+        onError(error);
+        failures += 1;
+        let stop = (): void => undefined;
+        const again = (): void => {
+          clearTimeout(timer);
+          stop();
+          go();
+        };
+        const timer = setTimeout(again, retryDelay(failures));
+        stop = onComeBack(again);
+      });
+    };
+    go();
+  });
+}
