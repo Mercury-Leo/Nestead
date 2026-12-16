@@ -11,6 +11,9 @@ export function startOfflineCopy(): void {
     // A page the worker did not open (the first launch with it, a hard
     // reload) is not kept yet, so the worker fetches it now.
     const opened = navigator.serviceWorker.controller !== null;
+    // The device copy and the kept build are worth keeping under storage
+    // pressure; Chrome usually agrees without asking an installed app.
+    void navigator.storage?.persist?.().catch(() => undefined);
     navigator.serviceWorker
       .register('/sw.js')
       .then(() => navigator.serviceWorker.ready)

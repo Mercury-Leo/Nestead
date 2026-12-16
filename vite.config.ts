@@ -123,6 +123,30 @@ function buildVersion(): Plugin {
 }
 
 /**
+ * Lists every file of the build under /assets/ in index.html, in a JSON
+ * script tag the service worker reads (`buildFiles()` in
+ * src/app/shellCache.ts). It keeps them all after the page, so every page
+ * opens offline, and the kept page always names its own build's files.
+ * Builds only.
+ */
+function buildFileList(): Plugin {
+  return {
+    name: 'nestead-build-files',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, context) {
+        const files = Object.keys(context.bundle ?? {})
+          .filter((name) => name.startsWith('assets/'))
+          .map((name) => `/${name}`)
+          .sort();
+        return [{ tag: 'script', attrs: { type: 'application/json', id: 'nestead-build-files' }, children: JSON.stringify(files), injectTo: 'body' }];
+      },
+    },
+  };
+}
+
+/**
  * Builds src/app/sw.ts to /sw.js, the service worker that opens the app from a
  * kept copy when the network hangs (src/app/shellCache.ts). The browser fetches a
  * worker by a fixed name and runs it as one classic script, so the build fails
@@ -178,7 +202,7 @@ export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
 
   return {
-    plugins: [react(), apiRoutes(env), rowShape(), buildVersion(), serviceWorker()],
+    plugins: [react(), apiRoutes(env), rowShape(), buildVersion(), buildFileList(), serviceWorker()],
     build: {
       rollupOptions: {
         output: {

@@ -78,11 +78,13 @@ self.addEventListener('fetch', (event) => {
 });
 
 // The one message a page sends (offline.ts): keep the server's page and its
-// files now. The reply, on the port sent with it, says that is done or failed.
+// files now. The reply, on the port sent with it, says the page and its start
+// files are kept or could not be; the worker stays up for the rest of the build.
 self.addEventListener('message', (event) => {
-  event.waitUntil(
-    refreshShell(deps)
-      .catch(() => undefined)
-      .then(() => event.ports[0]?.postMessage(null)),
+  const kept = refreshShell(deps);
+  event.waitUntil(kept.then((done) => done.rest, () => undefined));
+  void kept.then(
+    () => event.ports[0]?.postMessage(null),
+    () => event.ports[0]?.postMessage(null),
   );
 });
