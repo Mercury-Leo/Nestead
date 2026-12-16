@@ -1,6 +1,8 @@
 /// <reference types="vitest" />
 import { lookup } from 'node:dns/promises';
 import type { IncomingMessage } from 'node:http';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import type { Connect, Plugin } from 'vite';
@@ -89,6 +91,19 @@ function apiRoutes(env: Record<string, string>): Plugin {
 }
 
 /**
+ * Defines __ROW_SHAPE__, a fingerprint of the row types in
+ * src/domain/types.ts. The device copy (src/data/offline/) is stamped with it,
+ * and a copy saved under another fingerprint is dropped rather than shown to
+ * screens written for other rows. Builds, the dev server and tests alike.
+ * Line endings are normalised, so a Windows checkout and CI agree.
+ */
+function rowShape(): Plugin {
+  const types = readFileSync(fileURLToPath(new URL('./src/domain/types.ts', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
+  const shape = createHash('sha256').update(types).digest('hex').slice(0, 12);
+  return { name: 'nestead-row-shape', config: () => ({ define: { __ROW_SHAPE__: JSON.stringify(shape) } }) };
+}
+
+/**
  * Gives every build an id: in the bundle as __APP_VERSION__, and beside it as
  * version.json, which a tab left open across a deploy reads to learn that it
  * runs an old build and should reload (src/app/update.ts). Builds only: the
@@ -163,7 +178,7 @@ export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
 
   return {
-    plugins: [react(), apiRoutes(env), buildVersion(), serviceWorker()],
+    plugins: [react(), apiRoutes(env), rowShape(), buildVersion(), serviceWorker()],
     build: {
       rollupOptions: {
         output: {

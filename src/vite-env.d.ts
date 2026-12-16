@@ -22,3 +22,6 @@ interface ImportMeta {
 
 /** This build's id, set by `buildVersion()` in vite.config.ts on a build only; read it through `BUILD` (src/app/update.ts). */
 declare const __APP_VERSION__: string | undefined;
+
+/** A fingerprint of src/domain/types.ts, set by `rowShape()` in vite.config.ts; read it through `ROW_SHAPE` (src/data/offline/savedCopy.ts). */
+declare const __ROW_SHAPE__: string;
