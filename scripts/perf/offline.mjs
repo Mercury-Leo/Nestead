@@ -19,7 +19,9 @@
 //      whether the banner does;
 //   5. opens the shopping list, a recipe with its photo, cook mode and Shows,
 //      each by a full launch with no server, then the board in Hebrew;
-//   6. ticks a task: "Not saved" shows.
+//   6. ticks a task: "Not saved" shows;
+//   7. launches again and signs out with no server: the sign-in screen shows,
+//      the copy's rows are gone and so is the stored session.
 // The stand-in session's access token is expired by default (--token expired),
 // as on a phone left for over an hour: supabase-js then retries a refresh at
 // start-up for about 25 s, and the copy must open without waiting on it.
@@ -166,6 +168,18 @@ async function shoot(cdp, name) {
 
 const text = (needle) => `document.body.innerText.includes(${JSON.stringify(needle)})`;
 
+/** How many rows records the device copy holds, as an expression for when(). */
+const SAVED_ROWS = `await new Promise((ok, fail) => {
+  const request = indexedDB.open('nestead-copy');
+  request.onerror = () => fail(request.error);
+  request.onsuccess = () => {
+    const db = request.result;
+    const count = db.transaction('rows', 'readonly').objectStore('rows').count();
+    count.onsuccess = () => { db.close(); ok(count.result); };
+    count.onerror = () => { db.close(); fail(count.error); };
+  };
+})`;
+
 let server = await serve();
 const origin = `http://127.0.0.1:${port}`;
 const { cdp, close } = await launchChrome({ profileRoot });
@@ -227,6 +241,24 @@ try {
   const unsaved = await when(cdp, text('Not saved: you’re offline'), 60_000);
   check('a tick offline says Not saved', unsaved !== null, `${Date.now() - tickedAt} ms after the tick`);
   if (unsaved !== null) await shoot(cdp, 'not-saved');
+
+  // 7. Sign out offline. A fresh launch, so with an expired token supabase-js's
+  // start-up refresh is still out and its own sign-out would wait on it, then
+  // fail: the app ends the session on the device within TOKEN_TIMEOUT_MS (8 s).
+  await cdp.navigate(`${origin}/`);
+  await when(cdp, `document.querySelector('[data-task-id]')`);
+  const before = await cdp.evaluate(`(async () => ${SAVED_ROWS})()`);
+  await cdp.evaluate(`[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Sign out')?.click(), true`);
+  const signOutAt = Date.now();
+  const signedOut = await when(cdp, `document.querySelector('input[type="email"]')`, 30_000);
+  const signInShown = Date.now() - signOutAt;
+  const wiped = await when(cdp, `(${SAVED_ROWS}) === 0 && localStorage.getItem('sb-localhost-auth-token') === null`, 5_000);
+  check(
+    'Sign out offline: the sign-in screen, no rows kept, no stored session',
+    signedOut !== null && wiped !== null,
+    `sign-in ${signInShown} ms after the click; rows records ${before} before, ${wiped === null ? 'some' : 0} after`,
+  );
+  if (signedOut !== null) await shoot(cdp, 'signed-out');
 
   // Back online: the server answers the page again (Supabase still does not).
   server = await serve();

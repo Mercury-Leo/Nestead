@@ -2,7 +2,7 @@ import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js';
 import type { AuthChangeEvent, Session, SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createSupabaseAccount } from './supabaseAccount';
-import { storedUserId } from './supabaseClient';
+import { forgetStoredSession, storedUserId } from './supabaseClient';
 
 /**
  * Account.watchUser() over a stand-in client: who counts as signed in when a
@@ -101,5 +101,19 @@ describe('storedUserId', () => {
     localStorage.setItem('sb-abcd-auth-token', 'null');
     expect(storedUserId(PROJECT)).toBeNull();
     expect(storedUserId(undefined)).toBeNull();
+  });
+
+  it('forgetStoredSession() removes the stored session from the store "remember me" chose', () => {
+    const stored = JSON.stringify({ access_token: 'expired', expires_at: 1, user: { id: 'user-1' } });
+    localStorage.setItem('sb-abcd-auth-token', stored);
+    forgetStoredSession(PROJECT);
+    expect(localStorage.getItem('sb-abcd-auth-token')).toBeNull();
+
+    localStorage.setItem('nestead.rememberMe', 'false');
+    sessionStorage.setItem('sb-abcd-auth-token', stored);
+    expect(storedUserId(PROJECT)).toBe('user-1');
+    forgetStoredSession(PROJECT);
+    expect(sessionStorage.getItem('sb-abcd-auth-token')).toBeNull();
+    expect(storedUserId(PROJECT)).toBeNull();
   });
 });

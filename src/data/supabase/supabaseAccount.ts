@@ -3,8 +3,18 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Account, Family } from '../types';
 import { toAiStatus } from './aiStatus';
 import { requireSession } from './signedIn';
-import { getRememberMe, getSupabaseClient, hadEmailLink, setRememberMe, storedUserId, takeLinkError, takeRecoveryLink } from './supabaseClient';
+import {
+  forgetStoredSession,
+  getRememberMe,
+  getSupabaseClient,
+  hadEmailLink,
+  setRememberMe,
+  storedUserId,
+  takeLinkError,
+  takeRecoveryLink,
+} from './supabaseClient';
 import { createSupabaseStore } from './supabaseStore';
+import { TOKEN_TIMEOUT_MS } from './timeLimits';
 
 /**
  * Account on Supabase: Supabase Auth for who is signed in, and the database
@@ -20,11 +30,51 @@ function fail(error: { message: string } | null): void {
   if (error !== null) throw new Error(error.message);
 }
 
+/** What `promise` settles to within `ms`; null if it has not by then, or it rejects. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
+
 export function createSupabaseAccount(
   client: SupabaseClient = getSupabaseClient(),
   storedUser: () => string | null = storedUserId,
   carriesEmailLink: () => boolean = hadEmailLink,
+  forgetStored: () => void = forgetStoredSession,
 ): Account {
+  // Every watchUser() listener, for a sign-out that ends the session on this
+  // device without auth-js (signOut() below).
+  const watchers = new Set<(userId: string | null) => void>();
+
+  // Set when signOut() ended the session here because auth-js could not reach
+  // the server. A refresh still out then (auth-js retries one for about 25 s)
+  // that writes the session back, or a later one, would sign the person in
+  // again: until someone signs in, such a session is never reported, and is
+  // signed out again, which also ends it on the server once online.
+  let endedHere = false;
+
+  /**
+   * Ends the session on this device: forgets the stored session (in the store
+   * "remember me" chose) and tells every watcher, so the session wipes the
+   * device copy.
+   */
+  function endSessionHere(): void {
+    endedHere = true;
+    forgetStored();
+    for (const watcher of [...watchers]) watcher(null);
+  }
+
   async function readFamily(familyId: string): Promise<Family> {
     await requireSession(client);
     const row = await client.from('families').select('id, name, join_code').eq('id', familyId).single();
@@ -35,6 +85,19 @@ export function createSupabaseAccount(
   return {
     watchUser(onChange) {
       let active = true;
+      const report = (userId: string | null, recovery: boolean): void => {
+        if (!active) return;
+        if (userId !== null && endedHere) {
+          // Only when this device holds a session again: with "remember me"
+          // off each tab keeps its own, and another tab's refresh reaches this
+          // one too (auth-js tells every tab), but it is that tab's session.
+          if (storedUser() !== null) void client.auth.signOut();
+          return;
+        }
+        onChange(userId, recovery);
+      };
+      const ended = (userId: string | null): void => report(userId, false);
+      watchers.add(ended);
       // The user named before getSession() answered, if any. getSession() waits
       // for supabase-js's start-up, which refreshes a token that is near expiry;
       // offline that retries for about 25 s (33 s on a hung connection) before
@@ -46,13 +109,12 @@ export function createSupabaseAccount(
       const stored = carriesEmailLink() ? null : storedUser();
       if (stored !== null) {
         early = stored;
-        queueMicrotask(() => {
-          if (active) onChange(stored, false);
-        });
+        queueMicrotask(() => report(stored, false));
       }
-      // Reports what getSession() settled on, unless it is the user already named.
+      // Reports what getSession() settled on, unless it is the user already
+      // named and no sign-out has ended that session here since.
       const settle = (userId: string | null) => {
-        if (active && userId !== early) onChange(userId, false);
+        if (userId !== early || endedHere) report(userId, false);
       };
       // A session this device holds but cannot renew for want of a connection
       // is still this person's: their reads fail and are retried until it
@@ -67,10 +129,15 @@ export function createSupabaseAccount(
       const { data } = client.auth.onAuthStateChange((event, session) => {
         // The first answer is getSession()'s above. INITIAL_SESSION repeats it,
         // but as null while a refresh is failing.
-        if (active && event !== 'INITIAL_SESSION') onChange(session?.user.id ?? null, event === 'PASSWORD_RECOVERY');
+        if (event === 'INITIAL_SESSION') return;
+        // Someone signed in, here or in another tab: a session of their own,
+        // not the one a sign-out ended here.
+        if (event === 'SIGNED_IN' || event === 'PASSWORD_RECOVERY') endedHere = false;
+        report(session?.user.id ?? null, event === 'PASSWORD_RECOVERY');
       });
       return () => {
         active = false;
+        watchers.delete(ended);
         data.subscription.unsubscribe();
       };
     },
@@ -105,8 +172,28 @@ export function createSupabaseAccount(
       const { error } = await client.auth.updateUser({ password });
       fail(error);
     },
+    /**
+     * auth-js's signOut() first loads the session, and an expired access
+     * token is refreshed on the way; offline that refresh retries for about
+     * 25 s, then signOut() returns its error without removing the session
+     * (GoTrueClient _signOut()), so the person stayed signed in. So when it
+     * has not ended the session within TOKEN_TIMEOUT_MS, or failed, the
+     * session ends on this device anyway.
+     */
     async signOut() {
-      await client.auth.signOut();
+      const ending = client.auth.signOut();
+      const answer = await within(ending, TOKEN_TIMEOUT_MS);
+      if (answer?.error === null) return;
+      endSessionHere();
+      // Once auth-js gives up, ask it again: with nothing stored it ends the
+      // session without the server, drops its cached refresh failure, and
+      // tells other tabs (SIGNED_OUT).
+      void ending
+        .then(
+          ({ error }) => (error === null ? undefined : client.auth.signOut()),
+          () => client.auth.signOut(),
+        )
+        .catch(() => undefined);
     },
 
     /**

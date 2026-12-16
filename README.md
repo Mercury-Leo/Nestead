@@ -218,7 +218,9 @@ from the build.
   rest of the build, so a launch with no connection, or one that hangs, opens
   within 4 s on any page. Signed in with "remember me", the device also keeps the
   family's rows, so they show with a banner saying when they were read. A change
-  made offline is undone and says "Not saved".
+  made offline is undone and says "Not saved". Signing out offline ends the
+  session on the device within 8 s and deletes the copy; the server's side of
+  the session stays valid until it expires.
 - **No prices.** Shopping lists have quantities, not costs.
 - **Two languages of ingredients.** The catalog matches English and Hebrew
   names (`src/domain/kitchen/hebrewNames.ts`); a recipe in any other language

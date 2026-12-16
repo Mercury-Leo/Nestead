@@ -79,6 +79,23 @@ export function storedUserId(url: string | undefined = import.meta.env.VITE_SUPA
   }
 }
 
+/**
+ * Removes the session this device holds from both stores, without the
+ * server: for a sign-out auth-js could not finish for want of a connection
+ * (`signOut()` in supabaseAccount.ts). The keys auth-js's own sign-out
+ * removes, under the same name.
+ */
+export function forgetStoredSession(url: string | undefined = import.meta.env.VITE_SUPABASE_URL): void {
+  if (url === undefined || url === '') return;
+  const key = sessionKey(url);
+  try {
+    sessionStore.removeItem(key);
+    sessionStore.removeItem(`${key}-user`);
+  } catch {
+    // Storage blocked: it holds nothing to remove.
+  }
+}
+
 let recoveryLink = false;
 let linkError: string | null = null;
 let emailLink = false;

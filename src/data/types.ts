@@ -130,6 +130,11 @@ export interface Account {
   sendPasswordReset(email: string, returnTo: string): Promise<void>;
   /** For the signed-in user, after a recovery link. */
   setPassword(password: string): Promise<void>;
+  /**
+   * Ends the session on this device in bounded time, with a connection or
+   * without, and watchUser() then calls back with null. Without one, the
+   * session may stay valid on the server until the device is next online.
+   */
   signOut(): Promise<void>;
 
   /** The family this user belongs to, or null if they have not joined one. */
