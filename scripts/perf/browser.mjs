@@ -211,9 +211,10 @@ export class Cdp {
 }
 
 /** Headless Chrome with a fresh profile, 412 px wide like a phone, and a CDP session on its tab. */
-export async function launchChrome({ amazon } = {}) {
+export async function launchChrome({ amazon, profileRoot = tmpdir() } = {}) {
   const chromePath = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-  const profile = mkdtempSync(join(tmpdir(), 'nestead-perf-chrome-'));
+  // A short profileRoot for service workers: a deep path breaks Cache Storage.
+  const profile = mkdtempSync(join(profileRoot, 'nestead-perf-chrome-'));
   // With `amazon` (the harness server's port), the demo posters' host is the harness server.
   const posters = amazon === undefined ? [] : [`--host-resolver-rules=MAP ${AMAZON_HOST}:443 127.0.0.1:${amazon}`];
   const chrome = spawn(chromePath, [

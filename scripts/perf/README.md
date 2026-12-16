@@ -7,6 +7,7 @@ Measurements behind [docs/PERFORMANCE.md](../../docs/PERFORMANCE.md): bundle siz
 | `bundle.mjs` | Builds through Vite's API and reports each chunk's modules and its raw, gzip and brotli size. |
 | `browser.mjs` | Shared by the browser scripts: a local stand-in for Cloudflare Pages (and for Amazon's poster servers), headless Chrome, a small CDP client, throttling, and the interaction helpers (`INTERACTION_INSTRUMENT`, `interactions()`). |
 | `pageload.mjs` | Cold and warm loads of a build, throttled like a phone: usable, FCP, LCP, CLS, long tasks, bytes by type (images apart). `--path` opens another page than the board. With `--after <previous build>`, the first open after a deploy instead of a warm load. |
+| `offline.mjs` | A production build pointed at a Supabase that is not there, in headless Chrome: launches with and without the device copy, with no server at all, and checks every page, the photo, Hebrew, the banner and Not saved. With `--token expired` (the default) the stand-in session's access token is stale, as on a phone left for over an hour. |
 | `redeploy.mjs` | Builds twice, the second time with a one-attribute change to the board page, and reports which files an app-only deploy makes every device download again. |
 | `interact.mjs` | The open demo build with a heavy family: opening screens, ticking list items, typing a search, dragging a task, memory over 60 screens. |
 | `shows.mjs` | The Shows page in the demo build: opening it, typing a name, cycling a status, a card's toggle, a status filter, Show more (when the list has more than a page), and the page's element count. |
@@ -36,6 +37,9 @@ npx vite-node scripts/perf/showsread.ts -- --env .env.test --runs 10
 node scripts/perf/pageload.mjs <scratch>/demo shows --path /shows --ready "main article" --data <scratch>/demodata.json --size heavy
 node scripts/perf/redeploy.mjs <scratch> production deploy
 node scripts/perf/pageload.mjs <scratch>/deploy-b deploy --ready "form input[type=email]" --after <scratch>/deploy-a
+npx vite-node scripts/perf/demodata.ts <scratch>/demodata.json
+VITE_BACKEND=supabase VITE_SUPABASE_URL=http://localhost:5191 VITE_SUPABASE_ANON_KEY=stand-in npx vite build --outDir <scratch>/offline-dist
+node scripts/perf/offline.mjs <scratch>/offline-dist <scratch>/demodata.json --token expired --profile-root C:/nst --out <scratch>/offline.json
 PERF_OUT=<scratch>/db.json npx vitest run --config scripts/perf/vitest.config.ts
 ```
 

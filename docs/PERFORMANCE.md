@@ -280,3 +280,25 @@ A family with 300 shows adds their transfer: the demo's 300 are 198 KB of JSON, 
 ### Risks and limits
 - A pointer crossing the sidebar on its way elsewhere costs one read of `shows` and the 7.5 KB chunk, once; the collection is then held open for the cache's 30 s linger. Nothing warms without a pointer, a press or focus on a link.
 - The production gain is inferred from the read time above, not timed: timing a real open needs the headless browser signed in as test user A.
+
+## Offline launch (2026-12-16, branch `app/offline-copy`)
+
+`scripts/perf/offline.mjs` opens a production build in headless Chrome with no connection. The build points at a stand-in Supabase URL that nothing serves, so every request fails at once, as with no connection. The script serves the build over `http://127.0.0.1` (a secure context, so the service worker runs) until the worker has kept the page and the whole build; stores a stand-in session and launches with no copy (what main does offline); writes the typical demo family into the device copy, a recipe photo included, as an earlier visit would have; then stops the server, so the page and its files can only come from the worker, and launches. It then opens the shopping list, a recipe with its photo, cook mode, Shows, the board in Hebrew, and ticks a task. Everything passed on every run. Times are the page's own clock from navigation start, in headless Chrome on this machine, no throttling.
+
+The access token is either expired (`--token expired`, the default: a phone opened after more than an hour away, so supabase-js retries a refresh at start-up for about 25 s) or fresh. Three runs with an expired token (median, min-max), one with a fresh one.
+
+| Launch with no connection | Before (main) | With the device copy |
+| --- | --- | --- |
+| Expired token: what shows | LoadFailed at 25 558 ms (25 557-25 595) | The board at 125 ms (118-126) |
+| Expired token: the banner | none | 4 071 ms (4 064-4 073) |
+| Expired token: a tick | n/a | "Not saved" 25 459 ms after it (25 444-25 494) |
+| Fresh token: what shows | LoadFailed at 7 155 ms | The board at 133 ms, banner at 4 059 ms |
+| Fresh token: a tick | n/a | "Not saved" 60 ms after it |
+
+### Reading it
+- The board no longer waits on the start-up refresh: with an expired token it opens in about 125 ms, where main shows LoadFailed only after the refresh gives up (about 25 s).
+- The banner follows the board by about 4 s: it shows once saved rows have stood in for reads for `SAVED_GRACE_MS` (4 s), so a launch that reaches the server in that time never flashes it.
+- With an expired token, "Not saved" takes about 25 s, because a write's session check waits on the same refresh. With a fresh token it is immediate.
+
+### Not covered
+- The banner going when the connection comes back (unit tests: a read landing clears `savedAt`) and the signed-in path against the real project, which the user tries.
