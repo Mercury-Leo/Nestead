@@ -301,4 +301,4 @@ The access token is either expired (`--token expired`, the default: a phone open
 - With an expired token, "Not saved" takes about 25 s, because a write's session check waits on the same refresh. With a fresh token it is immediate.
 
 ### Not covered
-- The banner going when the connection comes back (unit tests: a read landing clears `savedAt`) and the signed-in path against the real project, which the user tries.
+- The banner going when the connection comes back, which needs a Supabase that answers: unit tests cover it instead (a read landing clears `savedAt`; `refreshCooldown.test.ts`: after an `online` event the next read refreshes the session at once, where auth-js alone kept its failed refresh for a minute). Also the signed-in path against the real project, which the user tries.

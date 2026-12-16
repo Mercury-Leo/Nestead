@@ -218,7 +218,11 @@ from the build.
   rest of the build, so a launch with no connection, or one that hangs, opens
   within 4 s on any page. Signed in with "remember me", the device also keeps the
   family's rows, so they show with a banner saying when they were read. A change
-  made offline is undone and says "Not saved". Signing out offline ends the
+  made offline is undone and says "Not saved"; after a launch offline with a
+  stale sign-in (over an hour away), the first one takes about 25 s to say so.
+  Coming back online reads everything again at once and the banner goes; a
+  connection that returns without the browser noticing (Wi-Fi that had no
+  internet) can take up to a minute. Signing out offline ends the
   session on the device within 8 s and deletes the copy; the server's side of
   the session stays valid until it expires.
 - **No prices.** Shopping lists have quantities, not costs.

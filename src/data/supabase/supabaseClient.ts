@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { endRefreshCooldownOnline } from './refreshCooldown';
 import { withTimeLimits } from './timeLimits';
 
 /**
@@ -161,5 +162,8 @@ export function getSupabaseClient(): SupabaseClient {
     // retried, not wait for good (timeLimits.ts).
     global: { fetch: withTimeLimits((input, init) => fetch(input, init)) },
   });
+  // Back online, the next read refreshes the session at once rather than
+  // meeting auth-js's cached failure for up to a minute (refreshCooldown.ts).
+  endRefreshCooldownOnline(client);
   return client;
 }
