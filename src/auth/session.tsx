@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { ReactNode } from 'react';
+import { deviceCopies } from '../data/offline/indexedDbCopy';
 import { supabaseAccount } from '../data/supabase/supabaseAccount';
 import type { DataStore, Family } from '../data/types';
 import type { AiStatus, Member } from '../domain/types';
@@ -73,7 +74,11 @@ export function useSession(): Session {
  */
 export function SessionProvider({ children }: { children: ReactNode }): JSX.Element {
   if (import.meta.env.VITE_BACKEND === 'supabase') {
-    return <AccountSession account={supabaseAccount()}>{children}</AccountSession>;
+    return (
+      <AccountSession account={supabaseAccount()} copies={deviceCopies()}>
+        {children}
+      </AccountSession>
+    );
   }
   if (import.meta.env.VITE_BACKEND === undefined || import.meta.env.VITE_BACKEND === 'local') {
     return <DemoSession>{children}</DemoSession>;

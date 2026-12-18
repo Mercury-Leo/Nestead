@@ -1,6 +1,8 @@
 /// <reference types="vitest" />
 import { lookup } from 'node:dns/promises';
 import type { IncomingMessage } from 'node:http';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import type { Connect, Plugin } from 'vite';
@@ -89,6 +91,19 @@ function apiRoutes(env: Record<string, string>): Plugin {
 }
 
 /**
+ * Defines __ROW_SHAPE__, a fingerprint of the row types in
+ * src/domain/types.ts. The device copy (src/data/offline/) is stamped with it,
+ * and a copy saved under another fingerprint is dropped rather than shown to
+ * screens written for other rows. Builds, the dev server and tests alike.
+ * Line endings are normalised, so a Windows checkout and CI agree.
+ */
+function rowShape(): Plugin {
+  const types = readFileSync(fileURLToPath(new URL('./src/domain/types.ts', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
+  const shape = createHash('sha256').update(types).digest('hex').slice(0, 12);
+  return { name: 'nestead-row-shape', config: () => ({ define: { __ROW_SHAPE__: JSON.stringify(shape) } }) };
+}
+
+/**
  * Gives every build an id: in the bundle as __APP_VERSION__, and beside it as
  * version.json, which a tab left open across a deploy reads to learn that it
  * runs an old build and should reload (src/app/update.ts). Builds only: the
@@ -103,6 +118,30 @@ function buildVersion(): Plugin {
     config: () => ({ define: { __APP_VERSION__: JSON.stringify(version) } }),
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'version.json', source: `${JSON.stringify({ version })}\n` });
+    },
+  };
+}
+
+/**
+ * Lists every file of the build under /assets/ in index.html, in a JSON
+ * script tag the service worker reads (`buildFiles()` in
+ * src/app/shellCache.ts). It keeps them all after the page, so every page
+ * opens offline, and the kept page always names its own build's files.
+ * Builds only.
+ */
+function buildFileList(): Plugin {
+  return {
+    name: 'nestead-build-files',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, context) {
+        const files = Object.keys(context.bundle ?? {})
+          .filter((name) => name.startsWith('assets/'))
+          .map((name) => `/${name}`)
+          .sort();
+        return [{ tag: 'script', attrs: { type: 'application/json', id: 'nestead-build-files' }, children: JSON.stringify(files), injectTo: 'body' }];
+      },
     },
   };
 }
@@ -163,7 +202,7 @@ export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
 
   return {
-    plugins: [react(), apiRoutes(env), buildVersion(), serviceWorker()],
+    plugins: [react(), apiRoutes(env), rowShape(), buildVersion(), buildFileList(), serviceWorker()],
     build: {
       rollupOptions: {
         output: {

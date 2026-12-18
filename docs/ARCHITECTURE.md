@@ -91,6 +91,8 @@ src/
     boundary.test.ts         Only supabase/ may know about Supabase.
     cache.ts                 Shared rows per collection, over any backend:
                              one read for every screen, writes shown at once.
+    offline/                 The device copy: SavedCopy, in IndexedDB (memory in tests),
+                             the row keeper and kept recipe photos.
     useCollection.ts         Hook: live rows from a Collection, via the cache.
     collection.contract.ts   runDataStoreContract() — the backend contract.
     local/                   localStorage backend, IndexedDB photos, and the
@@ -403,6 +405,30 @@ Returns a `Session` (`src/auth/session.tsx`): `store`, `me`, `members` and
 `/api/ai` and the family's AI settings, so the demo has no AI reading). Screens
 depend on this shape, never on which session provides it.
 
+### The device copy
+
+Each device keeps a copy of what it last knew for certain about one user's
+family, so a launch opens at once, with or without a connection. It sits behind
+`SavedCopy` and `SavedCopies` (`src/data/offline/savedCopy.ts`); the page's one
+is IndexedDB (`nestead-copy`), and tests use a memory copy. It is device storage,
+not part of any backend, so swapping the backend leaves it untouched.
+
+- **What is kept:** each collection's rows with when they were read, the
+  `Family`, and the recipe photos.
+- **When:** only rows the backend confirmed (a read that landed, a write it
+  accepted), batched to at most one save a second per collection and at once when
+  the tab is hidden. Never an edit on its way, never anything from a failed read.
+  A collection shows its saved rows until its read lands, as `loaded` with
+  `savedAt` set.
+- **Row shape:** `ROW_SHAPE`, a fingerprint of `src/domain/types.ts`, is stored
+  with the copy. A build with other row types empties it once at its first launch,
+  so old rows never reach new screens.
+- **One user, and only if remembered:** the copy holds one user; opening it for
+  another empties it. Only a session with "remember me" keeps one, and any move to
+  signed out deletes it. A handle to a copy that was deleted, or opened for
+  another user, saves nothing more.
+- **Never throws:** every failure is logged and read as nothing kept.
+
 ## The Supabase backend
 
 Production runs on Supabase; the local backend stays for development with no
@@ -501,12 +527,13 @@ swapped before.
 - **Demo sync is same-browser only.** The `storage` event reaches other tabs on
   the same device, not other devices. With Supabase, realtime reaches every
   signed-in member.
-- **The page opens offline, the data does not.** A service worker
-  (`src/app/sw.ts`) keeps the last page that opened and the files it starts
-  with. A launch opens the server's page when that and its files arrive within
-  4 s, and the kept copy otherwise (`src/app/shellCache.ts`), so a connection
-  that hangs no longer leaves a white screen. Rows still come from the backend,
-  so with no connection the screens show Loading or LoadFailed.
+- **Offline, the app opens and shows the last copy; it cannot change it.** A
+  service worker (`src/app/sw.ts`) keeps the last page that opened and the files
+  it starts with, then the rest of the build behind it. A launch opens the
+  server's page when that and its files arrive within 4 s, and the kept copy
+  otherwise (`src/app/shellCache.ts`), so a connection that hangs no longer
+  leaves a white screen. Rows come from the device copy until the backend
+  answers (see The device copy). A write made offline is undone and says so.
 - **A deploy reaches an open tab late.** A tab compares its build with
   `/version.json` and reloads only when that loses nothing: on its next page
   change, or when shown again before anyone touches it (`src/app/update.ts`).

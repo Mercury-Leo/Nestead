@@ -130,6 +130,12 @@ export interface Account {
   sendPasswordReset(email: string, returnTo: string): Promise<void>;
   /** For the signed-in user, after a recovery link. */
   setPassword(password: string): Promise<void>;
+  /**
+   * Ends the session on this device in bounded time, with a connection or
+   * without, and watchUser() then calls back with null. Without one, the
+   * session may stay valid on the server until it expires, though nothing on
+   * this device holds it any more.
+   */
   signOut(): Promise<void>;
 
   /** The family this user belongs to, or null if they have not joined one. */
@@ -160,4 +166,17 @@ export interface Account {
 
   /** The family's rows, uncached: the caller wraps it in withCache(). */
   openStore(familyId: string): DataStore;
+}
+
+/**
+ * A request that failed because the network did, not because the backend
+ * refused it. Adapters throw it for that case only, so the app can say "you're
+ * offline" without blaming the connection for a refusal (cache.ts onUnsaved(),
+ * ../app/UnsavedToast.tsx).
+ */
+export class ConnectionLost extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConnectionLost';
+  }
 }

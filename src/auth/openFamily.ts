@@ -1,5 +1,6 @@
 import { preloadStore, withCache } from '../data/cache';
 import { readDevicePreference, writeDevicePreference } from '../data/local/localStore';
+import type { SavedCopy } from '../data/offline/savedCopy';
 import type { Account, DataStore, Family } from '../data/types';
 import { seedDefaultColumns } from '../features/board/defaultColumns';
 import { ensureKitchen } from '../features/larder/setup';
@@ -21,12 +22,13 @@ export interface OpenedFamily {
  */
 export type Started = Map<string, { store: DataStore; setup: Promise<unknown>; setupFailed: boolean }>;
 
-function start(account: Account, familyId: string, started: Started): Omit<OpenedFamily, 'family'> {
+function start(account: Account, familyId: string, started: Started, copy: SavedCopy | null): Omit<OpenedFamily, 'family'> {
   const known = started.get(familyId);
   // Every table starts loading now, alongside the setup, so the board and the
   // kitchen have their rows by the time they mount. Again for a known store,
   // in case its collections closed while the tries went on (a no-op if not).
-  const store = known?.store ?? withCache(account.openStore(familyId));
+  // With a copy, each shows what this device saved until its read lands.
+  const store = known?.store ?? withCache(account.openStore(familyId), copy);
   preloadStore(store);
   if (known !== undefined && !known.setupFailed) return known;
   const entry = { store, setup: Promise.all([seedDefaultColumns(store), ensureKitchen(store)]) as Promise<unknown>, setupFailed: false };
@@ -52,14 +54,28 @@ export async function openFamily(
   userId: string,
   lastFamilyId: string | null,
   started: Started = new Map(),
+  copy: SavedCopy | null = null,
 ): Promise<OpenedFamily | null> {
-  const early = lastFamilyId === null ? null : start(account, lastFamilyId, started);
+  const early = lastFamilyId === null ? null : start(account, lastFamilyId, started, copy);
   // Judged below; until then a failure must not surface as unhandled.
   early?.setup.catch(() => undefined);
 
   const family = await account.readMembership(userId);
   if (family === null) return null;
-  const opened = early !== null && lastFamilyId === family.id ? early : start(account, family.id, started);
+  const opened = early !== null && lastFamilyId === family.id ? early : start(account, family.id, started, copy);
+  return { family, store: opened.store, setup: opened.setup };
+}
+
+/**
+ * Opens the family this device saved for the user without asking the backend
+ * first: its rows come from the device copy until fresh ones land, and
+ * membership is checked behind the open app (../auth/accountSession.tsx).
+ * Setup runs behind, not awaited: a family in a copy was set up long ago, and
+ * offline it could not finish.
+ */
+export function openSavedFamily(account: Account, family: Family, started: Started, copy: SavedCopy): OpenedFamily {
+  const opened = start(account, family.id, started, copy);
+  opened.setup.catch(() => undefined);
   return { family, store: opened.store, setup: opened.setup };
 }
 

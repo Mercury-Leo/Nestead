@@ -1,12 +1,18 @@
 .shell {
   min-height: 100vh;
   min-height: 100dvh;
+  /* Where a toast sits (../components/ui/Toast.module.css): above the tab bar. */
+  --toast-bottom: calc(var(--tabbar) + 12px);
 }
 
 .main {
   min-width: 0;
   padding: 24px 16px calc(var(--tabbar) + 24px);
   padding-top: calc(24px + env(safe-area-inset-top));
+}
+
+.noTabBar {
+  --toast-bottom: calc(16px + env(safe-area-inset-bottom));
 }
 
 .noTabBar .main {
@@ -261,6 +267,7 @@
   .shell {
     display: grid;
     grid-template-columns: var(--sidebar) minmax(0, 1fr);
+    --toast-bottom: 24px;
   }
 
   .fullscreen {

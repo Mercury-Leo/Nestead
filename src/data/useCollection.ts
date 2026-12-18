@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Base } from '../domain/types';
-import { cacheOf, writesSettled } from './cache';
+import { cacheOf, onShowingSaved, showingSavedSince, writesSettled } from './cache';
 import type { Rows } from './cache';
 import type { Collection } from './types';
 
@@ -37,6 +37,9 @@ export function preloadCollection<T extends Base>(collection: Collection<T>): vo
 /** Resolves once no write is on its way to the backend, in any collection (cache.ts). */
 export { writesSettled };
 
+/** Hears each write undone for want of a connection (cache.ts onUnsaved()). */
+export { onUnsaved } from './cache';
+
 /**
  * Reads again now those of these collections whose read failed, for a
  * screen's Try again (cache.ts retry()). The rest are left alone.
@@ -46,4 +49,13 @@ export function retryCollections(...collections: Array<Collection<Base>>): void 
     const cache = cacheOf(collection);
     if (cache.getSnapshot().failed) cache.retry();
   }
+}
+
+/**
+ * When the oldest of this device's saved rows on show were read, while a
+ * collection shows them because its read failed or is slow; else null
+ * (cache.ts showingSavedSince()). For the offline banner.
+ */
+export function useShowingSavedSince(): number | null {
+  return useSyncExternalStore(onShowingSaved, showingSavedSince);
 }

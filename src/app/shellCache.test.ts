@@ -1,18 +1,19 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SHELL_KEY, SHELL_WAIT_MS, buildFile, isAppPage, isBuildFile, openPage, refreshShell, startFiles } from './shellCache';
+import { SHELL_KEY, REST_FILE_MS, SHELL_WAIT_MS, buildFile, buildFiles, isAppPage, isBuildFile, openPage, refreshShell, startFiles } from './shellCache';
 import type { ShellDeps } from './shellCache';
 
 const ORIGIN = 'https://nestead.example';
 
-/** The page a build starts with, as Vite writes it. */
-function page(build: string): string {
+/** The page a build starts with, as Vite writes it; `rest` are its other files, listed as buildFileList() lists them. */
+function page(build: string, rest: string[] = []): string {
+  const list = rest.length === 0 ? '' : `<script type="application/json" id="nestead-build-files">${JSON.stringify(rest)}</script>`;
   return [
     '<!doctype html><html><head>',
     `<script type="module" crossorigin src="/assets/index-${build}.js"></script>`,
     '<link rel="modulepreload" crossorigin href="/assets/react-same.js">',
     `<link rel="stylesheet" crossorigin href="/assets/index-${build}.css">`,
-    '</head><body><div id="root"></div></body></html>',
+    `</head><body><div id="root"></div>${list}</body></html>`,
   ].join('\n');
 }
 
@@ -67,16 +68,16 @@ function serve(path: string, respond: () => Promise<Response>): void {
   server.set(path, respond);
 }
 
-/** Serves a build's page and every file it starts with. */
-function serveBuild(build: string): void {
-  serve('/', async () => html(page(build)));
-  for (const path of startFiles(page(build))) serve(path, async () => file(path));
+/** Serves a build's page, every file it starts with, and its other files. */
+function serveBuild(build: string, rest: string[] = []): void {
+  serve('/', async () => html(page(build, rest)));
+  for (const path of [...startFiles(page(build)), ...rest]) serve(path, async () => file(path));
 }
 
-/** Keeps a build as an earlier launch would have. */
-async function keepBuild(build: string): Promise<void> {
-  serveBuild(build);
-  await refreshShell(deps);
+/** Keeps a build, its other files included, as an earlier launch would have. */
+async function keepBuild(build: string, rest: string[] = []): Promise<void> {
+  serveBuild(build, rest);
+  await (await refreshShell(deps)).rest;
   fetched = [];
 }
 
@@ -150,6 +151,106 @@ describe('startFiles', () => {
   it("finds the script, preloaded chunks and stylesheet in Vite's page, once each", () => {
     const built = `${page('v1')}\n<script type="module" src="/assets/index-v1.js"></script><link rel="icon" href="/icons/icon.svg">`;
     expect(startFiles(built)).toEqual(['/assets/index-v1.js', '/assets/react-same.js', '/assets/index-v1.css']);
+  });
+});
+
+describe('buildFiles', () => {
+  it("reads the build's file list from the page, its own files only", () => {
+    expect(buildFiles(page('v1', ['/assets/Shows-v1.js', '/assets/he-v1.js']))).toEqual(['/assets/Shows-v1.js', '/assets/he-v1.js']);
+    expect(buildFiles(page('v1').replace('</body>', '<script type="application/json" id="nestead-build-files">["/sw.js","/assets/a.js",3]</script></body>'))).toEqual(['/assets/a.js']);
+  });
+
+  it('finds none in a page without the list, or with a broken one', () => {
+    expect(buildFiles(page('v1'))).toEqual([]);
+    expect(buildFiles('<script type="application/json" id="nestead-build-files">[oops</script>')).toEqual([]);
+  });
+});
+
+describe('keeping the whole build', () => {
+  it("keeps the build's other files after the page opens, without making it wait", async () => {
+    serveBuild('v1', ['/assets/Shows-v1.js', '/assets/he-v1.js']);
+    let arrive: (response: Response) => void = () => undefined;
+    serve('/assets/Shows-v1.js', () => new Promise((resolve) => (arrive = resolve)));
+
+    const opening = openPage(launch(), deps);
+    expect(await (await opening.response).text()).toBe(page('v1', ['/assets/Shows-v1.js', '/assets/he-v1.js']));
+    expect(await isSettled(opening.finished)).toBe(false);
+
+    arrive(file('/assets/Shows-v1.js'));
+    await opening.finished;
+    expect(cache.kept()).toEqual(['/', '/assets/Shows-v1.js', '/assets/he-v1.js', '/assets/index-v1.css', '/assets/index-v1.js', '/assets/react-same.js']);
+  });
+
+  it("drops the old build's other files with it", async () => {
+    await keepBuild('v1', ['/assets/Shows-v1.js']);
+    serveBuild('v2', ['/assets/Shows-v2.js']);
+
+    const opening = openPage(launch(), deps);
+    await opening.response;
+    await opening.finished;
+    expect(cache.kept()).toContain('/assets/Shows-v2.js');
+    expect(cache.kept()).not.toContain('/assets/Shows-v1.js');
+  });
+
+  it('leaves a file that fails for the next launch, which fetches it', async () => {
+    serveBuild('v1', ['/assets/Shows-v1.js']);
+    server.delete('/assets/Shows-v1.js');
+
+    const first = openPage(launch(), deps);
+    await first.response;
+    await first.finished;
+    expect(cache.kept()).not.toContain('/assets/Shows-v1.js');
+
+    serve('/assets/Shows-v1.js', async () => file('/assets/Shows-v1.js'));
+    const second = openPage(launch(), deps);
+    await second.response;
+    await second.finished;
+    expect(cache.kept()).toContain('/assets/Shows-v1.js');
+  });
+
+  it('answers a refresh once the page and its start files are kept, with the rest still coming', async () => {
+    serveBuild('v1', ['/assets/Shows-v1.js']);
+    serve('/assets/Shows-v1.js', hang);
+
+    const kept = await refreshShell(deps);
+    expect(await cache.keptPage()).toBe(page('v1', ['/assets/Shows-v1.js']));
+    expect(await isSettled(kept.rest)).toBe(false);
+    await settle(REST_FILE_MS);
+    expect(await isSettled(kept.rest)).toBe(true);
+  });
+
+  it('leaves a hung file for the next launch and goes on to the next', async () => {
+    serveBuild('v1', ['/assets/a-v1.js', '/assets/b-v1.js']);
+    serve('/assets/a-v1.js', hang);
+
+    const kept = await refreshShell(deps);
+    await settle(REST_FILE_MS - 1);
+    expect(await isSettled(kept.rest)).toBe(false);
+    await settle(1);
+    await kept.rest;
+    expect(cache.kept()).toContain('/assets/b-v1.js');
+    expect(cache.kept()).not.toContain('/assets/a-v1.js');
+  });
+
+  it('answers the launch without waiting for the old build to be cleared', async () => {
+    await keepBuild('v1', ['/assets/Shows-v1.js']);
+    serveBuild('v2', ['/assets/Shows-v2.js']);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const realDelete = cache.delete.bind(cache);
+    cache.delete = async (input) => {
+      await held;
+      return realDelete(input);
+    };
+
+    const opening = openPage(launch(), deps);
+    expect(await (await opening.response).text()).toBe(page('v2', ['/assets/Shows-v2.js']));
+    expect(await isSettled(opening.finished)).toBe(false);
+
+    release();
+    await opening.finished;
+    expect(cache.kept()).not.toContain('/assets/Shows-v1.js');
+    expect(cache.kept()).toContain('/assets/Shows-v2.js');
   });
 });
 

@@ -15,6 +15,7 @@ import type {
 } from '../../domain/types';
 import { refreshIfExpired, requireSession } from './signedIn';
 import { getSupabaseClient } from './supabaseClient';
+import { ConnectionLost } from '../types';
 import type { ChangeListener, Collection, DataStore, PhotoStore, Unsubscribe } from '../types';
 
 /**
@@ -94,8 +95,14 @@ function toRow(input: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-function fail(table: TableName, action: string, message: string): never {
-  throw new Error(`${table}.${action}: ${message}`);
+/**
+ * Throws for a failed request: ConnectionLost when it never reached the
+ * server (postgrest-js answers status 0 for a fetch that threw, the read time
+ * limit's abort included), an Error for anything the server said.
+ */
+function fail(table: TableName, action: string, message: string, status?: number): never {
+  const text = `${table}.${action}: ${message}`;
+  throw status === 0 ? new ConnectionLost(text) : new Error(text);
 }
 
 /** A Postgres or realtime timestamp as fromRow() would give it, or null if it is not one. */
@@ -159,7 +166,7 @@ function createCollection<T extends Base>(
       const rows: T[] = [];
       // A stable order, so each page follows on from the one before.
       for (let from = 0; ; from += LIST_PAGE) {
-        const { data, error } = await client
+        const { data, error, status } = await client
           .from(table)
           .select('*')
           .eq('family_id', familyId)
@@ -167,7 +174,7 @@ function createCollection<T extends Base>(
           .range(from, from + LIST_PAGE - 1);
         if (error !== null) {
           refreshIfExpired(client, error.message);
-          fail(table, 'list', error.message);
+          fail(table, 'list', error.message, status);
         }
         const page = data ?? [];
         for (const row of page) rows.push(fromRow<T>(row as Record<string, unknown>));
@@ -181,8 +188,8 @@ function createCollection<T extends Base>(
         ...toRow(row as Record<string, unknown>),
         family_id: familyId,
       };
-      const { data, error } = await client.from(table).insert(payload).select().single();
-      if (error !== null) fail(table, 'create', error.message);
+      const { data, error, status } = await client.from(table).insert(payload).select().single();
+      if (error !== null) fail(table, 'create', error.message, status);
       const created = remember(fromRow<T>(data as Record<string, unknown>));
       notify();
       return created;
@@ -190,14 +197,14 @@ function createCollection<T extends Base>(
 
     async update(id: string, patch: Partial<NewRow<T>>): Promise<T> {
       await requireSession(client);
-      const { data, error } = await client
+      const { data, error, status } = await client
         .from(table)
         .update(toRow(patch as Record<string, unknown>))
         .eq('id', id)
         .eq('family_id', familyId)
         .select();
 
-      if (error !== null) fail(table, 'update', error.message);
+      if (error !== null) fail(table, 'update', error.message, status);
 
       // An update that matches nothing is a success with no rows in PostgREST,
       // not an error. The contract requires a rejection, and silently doing
@@ -214,12 +221,12 @@ function createCollection<T extends Base>(
       // Without a session a delete matches nothing and still succeeds: the row
       // would leave the screen and come back on the next read.
       await requireSession(client);
-      const { error } = await client
+      const { error, status } = await client
         .from(table)
         .delete()
         .eq('id', id)
         .eq('family_id', familyId);
-      if (error !== null) fail(table, 'remove', error.message);
+      if (error !== null) fail(table, 'remove', error.message, status);
       notify();
     },
 

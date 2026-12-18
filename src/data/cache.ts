@@ -1,5 +1,11 @@
-import type { Base, NewRow } from '../domain/types';
+import type { Base, NewRow, Recipe } from '../domain/types';
+import { rowsKeeper } from './offline/keeper';
+import type { RowsKeeper } from './offline/keeper';
+import { withKeptPhotos } from './offline/keptPhotos';
+import { noSavedCopy } from './offline/savedCopy';
+import type { CollectionName, SavedCopy } from './offline/savedCopy';
 import { AWAY_MS, onComeBack, retryDelay } from './retry';
+import { ConnectionLost } from './types';
 import type { ChangeListener, Collection, DataStore, Unsubscribe } from './types';
 
 /**
@@ -25,6 +31,10 @@ import type { ChangeListener, Collection, DataStore, Unsubscribe } from './types
  *     so a screen cannot mistake rows it never got for an empty table.
  *   * Coming back to the tab after a while away reads every open collection
  *     again, for the changes realtime missed while the device slept.
+ *   * With a device copy (offline/), a collection shows the rows this device
+ *     saved on an earlier visit while its first read is out, and saves every
+ *     read that lands and every write the backend confirms. Saved rows count
+ *     as loaded: they came from a real read, just not this tab's.
  *
  * It wraps any backend and passes the same contract, so screens and backends
  * stay unaware of it. list() always reads the backend.
@@ -32,13 +42,22 @@ import type { ChangeListener, Collection, DataStore, Unsubscribe } from './types
 
 export interface Rows<T> {
   rows: T[];
-  /** False until the first read lands, so "no rows" and "not read yet" differ. */
+  /**
+   * False until the first read lands, or this device's saved rows are shown,
+   * so "no rows" and "not read yet" differ.
+   */
   loaded: boolean;
   /**
    * The latest read failed and none has landed since. Another is on its way;
    * before the first lands, a screen shows this instead of Loading.
    */
   failed: boolean;
+  /**
+   * When the rows on show were read, if they are this device's copy of an
+   * earlier visit (offline/), in ms since the epoch; null once a read has
+   * landed in this tab.
+   */
+  savedAt: number | null;
 }
 
 /**
@@ -52,7 +71,11 @@ const LINGER_MS = 30_000;
 interface Rereadable {
   retry: () => void;
   refresh: () => void;
+  savedOnShow: (now: number) => number | null;
 }
+
+/** How long saved rows may stand in for a read before the offline banner says so. */
+export const SAVED_GRACE_MS = 4_000;
 
 /** Collections being watched or preloaded: their rows are on show, or about to be. */
 const open = new Set<Rereadable>();
@@ -70,6 +93,53 @@ const onSettled: Array<() => void> = [];
 export function writesSettled(): Promise<void> {
   if (writing === 0) return Promise.resolve();
   return new Promise((resolve) => onSettled.push(resolve));
+}
+
+let savedSince: number | null = null;
+const savedListeners = new Set<() => void>();
+
+/** Works out showingSavedSince() again, and tells listeners if it changed. */
+function updateSavedSince(): void {
+  const now = Date.now();
+  let oldest: number | null = null;
+  for (const cache of open) {
+    const since = cache.savedOnShow(now);
+    if (since !== null && (oldest === null || since < oldest)) oldest = since;
+  }
+  if (oldest === savedSince) return;
+  savedSince = oldest;
+  for (const listener of [...savedListeners]) listener();
+}
+
+/**
+ * When the oldest saved rows on show were read (ms since the epoch), while
+ * any open collection shows this device's copy because its read failed or
+ * has been out longer than SAVED_GRACE_MS; null otherwise. The offline banner
+ * reads it (../app/OfflineBanner.tsx).
+ */
+export function showingSavedSince(): number | null {
+  return savedSince;
+}
+
+/** Calls `listener` whenever showingSavedSince() changes. Returns the way to stop. */
+export function onShowingSaved(listener: () => void): () => void {
+  savedListeners.add(listener);
+  return () => {
+    savedListeners.delete(listener);
+  };
+}
+
+const unsavedListeners = new Set<() => void>();
+
+/**
+ * Calls `listener` whenever a write is undone because the connection was lost
+ * (ConnectionLost), not refused: the shell says "Not saved" (../app/UnsavedToast.tsx).
+ */
+export function onUnsaved(listener: () => void): () => void {
+  unsavedListeners.add(listener);
+  return () => {
+    unsavedListeners.delete(listener);
+  };
 }
 
 /**
@@ -129,7 +199,7 @@ export class CachedCollection<T extends Base> implements Collection<T> {
   private retrying: ReturnType<typeof setTimeout> | null = null;
   /** Writes still in flight, applied over base in the order they were made. */
   private readonly edits = new Set<Edit<T>>();
-  private snapshot: Rows<T> = { rows: [], loaded: false, failed: false };
+  private snapshot: Rows<T> = { rows: [], loaded: false, failed: false, savedAt: null };
 
   private readonly listeners = new Set<ChangeListener>();
   private stopSource: Unsubscribe | null = null;
@@ -144,7 +214,23 @@ export class CachedCollection<T extends Base> implements Collection<T> {
    */
   private landedDuringRead: Edit<T>[] = [];
 
-  constructor(private readonly source: Collection<T>) {}
+  /** When base was read: the saved rows' readAt, or when the latest read landed. */
+  private baseReadAt = 0;
+  /** Set while base holds rows from the device copy that no read has replaced yet. */
+  private savedAt: number | null = null;
+  /** When those saved rows went on show (Date.now()). */
+  private savedShownAt = 0;
+  private loadingSaved = false;
+  /** Writes confirmed before anything loaded, laid over saved rows that arrive after them. */
+  private landedBeforeLoad: Edit<T>[] = [];
+  /** A keepSaved() on its way, so two never overlap. */
+  private keeping: Promise<void> | null = null;
+
+  constructor(
+    private readonly source: Collection<T>,
+    /** This collection's part of the device copy (offline/keeper.ts), or null for none. */
+    private readonly keeper: RowsKeeper<T> | null = null,
+  ) {}
 
   /** The current rows. The same object until something changes. */
   readonly getSnapshot = (): Rows<T> => this.snapshot;
@@ -220,7 +306,15 @@ export class CachedCollection<T extends Base> implements Collection<T> {
       const landed = settle(result);
       this.base = landed(this.base);
       if (this.reading) this.landedDuringRead.push(landed);
+      // Before anything loaded, base is not the table: keep the write for the
+      // saved rows to come, and save nothing.
+      if (!this.loaded) this.landedBeforeLoad.push(landed);
+      else this.keeper?.save(this.base, this.baseReadAt);
       return result;
+    } catch (error) {
+      // The finally below undoes it on screen; say why when it was the network.
+      if (error instanceof ConnectionLost) for (const listener of [...unsavedListeners]) listener();
+      throw error;
     } finally {
       if (edit !== null) this.edits.delete(edit);
       this.emit();
@@ -238,6 +332,7 @@ export class CachedCollection<T extends Base> implements Collection<T> {
       this.stopSource = this.source.subscribe(() => this.read());
       open.add(this);
       watchComeBack();
+      this.loadSaved();
       this.read();
     }
   }
@@ -253,6 +348,7 @@ export class CachedCollection<T extends Base> implements Collection<T> {
         this.cancelRetry();
         open.delete(this);
         failing.delete(this);
+        updateSavedSince();
       }
     }, LINGER_MS);
   }
@@ -274,12 +370,17 @@ export class CachedCollection<T extends Base> implements Collection<T> {
           for (const landed of this.landedDuringRead) rows = landed(rows);
           const changed = !this.loaded || !sameRows(this.base, rows);
           const recovered = this.failed;
+          const wasSaved = this.savedAt !== null;
           this.loaded = true;
           this.failed = false;
+          this.savedAt = null;
+          this.landedBeforeLoad = [];
           this.failures = 0;
           failing.delete(this);
           if (changed) this.base = rows;
-          if (changed || recovered) this.emit();
+          this.baseReadAt = Date.now();
+          this.keeper?.save(this.base, this.baseReadAt);
+          if (changed || recovered || wasSaved) this.emit();
         },
         (error: unknown) => {
           // A failed read leaves what we had, and is not loaded: an empty
@@ -318,11 +419,72 @@ export class CachedCollection<T extends Base> implements Collection<T> {
     this.retrying = null;
   }
 
+  /** Shows this device's copy while the first read is out, if the copy gets there first. */
+  private loadSaved(): void {
+    if (this.keeper === null || this.loaded || this.loadingSaved) return;
+    this.loadingSaved = true;
+    void this.keeper
+      .load()
+      .catch(() => null)
+      .then((saved) => {
+        this.loadingSaved = false;
+        // A read that landed first is newer: the copy has nothing to add.
+        if (saved === null || this.loaded) return;
+        let rows = saved.rows;
+        for (const landed of this.landedBeforeLoad) rows = landed(rows);
+        this.base = rows;
+        this.baseReadAt = saved.readAt;
+        this.loaded = true;
+        this.savedAt = saved.readAt;
+        this.savedShownAt = Date.now();
+        this.emit();
+        // The banner shows if no read has replaced them by then.
+        setTimeout(updateSavedSince, SAVED_GRACE_MS);
+      });
+  }
+
+  /**
+   * Reads the backend once and saves what it returns, if this device's copy
+   * is missing or older than `maxAgeMs`, without opening the collection: so a
+   * page never opened on this device still opens offline. An open collection
+   * saves on every read already. A failure is logged and left for the next
+   * launch.
+   */
+  keepSaved(maxAgeMs: number): Promise<void> {
+    if (this.keeping === null) {
+      this.keeping = this.saveFresh(maxAgeMs).finally(() => {
+        this.keeping = null;
+      });
+    }
+    return this.keeping;
+  }
+
+  /** savedAt while saved rows stand in for a read that failed or is past SAVED_GRACE_MS; else null. */
+  savedOnShow(now: number): number | null {
+    if (this.savedAt === null) return null;
+    return this.failed || now - this.savedShownAt >= SAVED_GRACE_MS ? this.savedAt : null;
+  }
+
+  private async saveFresh(maxAgeMs: number): Promise<void> {
+    const keeper = this.keeper;
+    if (keeper === null || this.stopSource !== null) return;
+    const saved = await keeper.load();
+    if (saved !== null && Date.now() - saved.readAt < maxAgeMs) return;
+    try {
+      const rows = await this.source.list();
+      // Opened meanwhile: its own read saves.
+      if (this.stopSource === null) keeper.save(rows, Date.now());
+    } catch (error) {
+      console.warn('Could not save rows for later:', error);
+    }
+  }
+
   private emit(): void {
     let rows = this.base;
     for (const edit of this.edits) rows = edit(rows);
-    this.snapshot = { rows, loaded: this.loaded, failed: this.failed };
+    this.snapshot = { rows, loaded: this.loaded, failed: this.failed, savedAt: this.savedAt };
     for (const listener of [...this.listeners]) listener();
+    updateSavedSince();
   }
 }
 
@@ -340,23 +502,43 @@ export function cacheOf<T extends Base>(collection: Collection<T>): CachedCollec
   return cache;
 }
 
-/** A store whose every collection is cached. Photos pass straight through. */
-export function withCache(store: DataStore): DataStore {
+/**
+ * A store whose every collection is cached. With `copy`, each collection
+ * shows and saves this device's copy (offline/); without one (the demo
+ * backend, which lives on the device already), nothing is saved.
+ */
+export function withCache(store: DataStore, copy: SavedCopy | null = null): DataStore {
+  // A session that keeps nothing (noSavedCopy) is the same as having no copy.
+  const kept = copy === noSavedCopy ? null : copy;
+  const cached = <T extends Base>(collection: Collection<T>, name: CollectionName, afterSave?: (rows: T[]) => void): CachedCollection<T> =>
+    new CachedCollection(collection, kept === null ? null : rowsKeeper<T>(kept, store.familyId, name, afterSave));
   return {
     familyId: store.familyId,
-    members: new CachedCollection(store.members),
-    columns: new CachedCollection(store.columns),
-    tasks: new CachedCollection(store.tasks),
-    taskCompletions: new CachedCollection(store.taskCompletions),
-    recipes: new CachedCollection(store.recipes),
-    dietProfiles: new CachedCollection(store.dietProfiles),
-    listItems: new CachedCollection(store.listItems),
-    listGroups: new CachedCollection(store.listGroups),
-    shows: new CachedCollection(store.shows),
-    addresses: new CachedCollection(store.addresses),
-    photos: store.photos,
+    members: cached(store.members, 'members'),
+    columns: cached(store.columns, 'columns'),
+    tasks: cached(store.tasks, 'tasks'),
+    taskCompletions: cached(store.taskCompletions, 'taskCompletions'),
+    // Kept photos no saved recipe names any more are dropped with each save.
+    recipes: cached(store.recipes, 'recipes', (rows) => void kept?.dropPhotos(photoIdsOf(rows)).catch(() => undefined)),
+    dietProfiles: cached(store.dietProfiles, 'dietProfiles'),
+    listItems: cached(store.listItems, 'listItems'),
+    listGroups: cached(store.listGroups, 'listGroups'),
+    shows: cached(store.shows, 'shows'),
+    addresses: cached(store.addresses, 'addresses'),
+    photos: kept === null ? store.photos : withKeptPhotos(store.photos, kept),
   };
 }
+
+function photoIdsOf(recipes: readonly Recipe[]): Set<string> {
+  const ids = new Set<string>();
+  for (const recipe of recipes) if (recipe.photoId !== undefined) ids.add(recipe.photoId);
+  return ids;
+}
+
+/** How long after sign-in the pages sign-in does not read are saved for offline use. */
+export const BACKGROUND_SAVE_MS = 5_000;
+/** Their saved copy is renewed when older than this: a day. */
+export const BACKGROUND_STALE_MS = 86_400_000;
 
 /** Starts reading every collection at once, ahead of the screens that show them. */
 export function preloadStore(store: DataStore): void {
@@ -371,4 +553,10 @@ export function preloadStore(store: DataStore): void {
   ]) {
     cacheOf<Base>(collection).preload();
   }
+  // Shows and Addresses are read when their pages open. Their copy is kept
+  // fresh behind the app, so they open offline even if never opened on this
+  // device. History grows without end and is saved only once opened.
+  setTimeout(() => {
+    for (const collection of [store.shows, store.addresses]) void cacheOf<Base>(collection).keepSaved(BACKGROUND_STALE_MS);
+  }, BACKGROUND_SAVE_MS);
 }

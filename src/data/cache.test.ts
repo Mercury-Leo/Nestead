@@ -1,14 +1,32 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Task } from '../domain/types';
-import { CachedCollection, withCache } from './cache';
+import type { Base, Recipe, Task } from '../domain/types';
+import { BACKGROUND_SAVE_MS, CachedCollection, cacheOf, onUnsaved, preloadStore, withCache } from './cache';
 import { runDataStoreContract } from './collection.contract';
 import { createLocalStore } from './local/localStore';
+import { SAVE_EVERY_MS, rowsKeeper } from './offline/keeper';
+import type { RowsKeeper } from './offline/keeper';
+import { memoryCopies, memoryShelf } from './offline/memoryCopy';
+import { noSavedCopy } from './offline/savedCopy';
+import type { SavedCopy, SavedRows } from './offline/savedCopy';
+import { ConnectionLost } from './types';
 import type { ChangeListener, Collection } from './types';
 
 // The cache must be invisible: a cached backend passes the same contract.
 runDataStoreContract('local, cached', (familyId) => withCache(createLocalStore(familyId)), () => {
   localStorage.clear();
 });
+
+// With a device copy attached the cache is just as invisible.
+const contractShelf = memoryShelf();
+runDataStoreContract(
+  'local, cached, with a device copy',
+  async (familyId) => withCache(createLocalStore(familyId), await memoryCopies(contractShelf).open('u-contract')),
+  () => {
+    localStorage.clear();
+    contractShelf.rows.clear();
+    contractShelf.photos.clear();
+  },
+);
 
 function task(id: string, title: string, updatedAt = '2026-09-27T10:00:00.000Z'): Task {
   return {
@@ -30,12 +48,12 @@ function task(id: string, title: string, updatedAt = '2026-09-27T10:00:00.000Z')
 function controlledSource(initial: Task[]) {
   let rows = initial;
   const reads: Array<{ resolve: (rows: Task[]) => void; reject: (error: Error) => void }> = [];
-  const writes: Array<{ succeed: () => void; fail: () => void }> = [];
+  const writes: Array<{ succeed: () => void; fail: (error?: Error) => void }> = [];
   const listeners = new Set<ChangeListener>();
 
   const later = <R>(result: () => R): Promise<R> =>
     new Promise<R>((resolve, reject) => {
-      writes.push({ succeed: () => resolve(result()), fail: () => reject(new Error('refused')) });
+      writes.push({ succeed: () => resolve(result()), fail: (error) => reject(error ?? new Error('refused')) });
     });
 
   const source: Collection<Task> = {
@@ -71,10 +89,11 @@ function controlledSource(initial: Task[]) {
       await flush();
     },
     pendingReads: () => reads.length,
-    finishWrite: async (ok = true) => {
+    /** Confirms the oldest write, or refuses it (with `error`, or a plain refusal). */
+    finishWrite: async (ok = true, error?: Error) => {
       const write = writes.shift();
       if (ok) write?.succeed();
-      else write?.fail();
+      else write?.fail(error);
       await flush();
     },
     notify: () => listeners.forEach((listener) => listener()),
@@ -88,6 +107,38 @@ async function flush(): Promise<void> {
 
 const titles = (cache: CachedCollection<Task>): string[] => cache.getSnapshot().rows.map((row) => row.title);
 
+/** A device copy holding these tasks for family 'f', read at `readAt`. */
+async function savedCopyWith(rows: Task[], readAt = 1_000): Promise<SavedCopy> {
+  const copy = await memoryCopies().open('u1');
+  await copy.saveRows('f', 'tasks', { rows, readAt, newest: null });
+  return copy;
+}
+
+const keeperOf = (copy: SavedCopy): RowsKeeper<Task> => rowsKeeper<Task>(copy, 'f', 'tasks');
+
+/** A keeper whose saved rows arrive when the test says, and whose saves are recorded. */
+function controlledKeeper() {
+  let arrive: (saved: SavedRows<Task> | null) => void = () => undefined;
+  const keeper: RowsKeeper<Task> = {
+    load: () => new Promise((resolve) => (arrive = resolve)),
+    save: vi.fn(),
+  };
+  return {
+    keeper,
+    arrive: async (saved: SavedRows<Task> | null) => {
+      arrive(saved);
+      await flush();
+      await flush();
+    },
+  };
+}
+
+/** Lets a memory copy's saved rows reach the cache. */
+async function settleSaved(): Promise<void> {
+  await flush();
+  await flush();
+}
+
 describe('CachedCollection', () => {
   it('reads once however many watch, and is not loaded until then', async () => {
     const backend = controlledSource([task('1', 'Bins')]);
@@ -100,7 +151,7 @@ describe('CachedCollection', () => {
     await backend.finishRead();
 
     expect(backend.source.list).toHaveBeenCalledTimes(1);
-    expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: false });
+    expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: false, savedAt: null });
   });
 
   it('queues one more read for changes during a read, however many arrive', async () => {
@@ -159,6 +210,27 @@ describe('CachedCollection', () => {
     await expect(update).rejects.toThrow('refused');
     await expect(remove).rejects.toThrow('refused');
     expect(titles(cache)).toEqual(['Bins', 'Dishes']);
+  });
+
+  it('says a write was undone for want of a connection, and not when the backend refused it', async () => {
+    const heard = vi.fn();
+    const stop = onUnsaved(heard);
+    const backend = controlledSource([task('1', 'Bins')]);
+    const cache = new CachedCollection(backend.source);
+    cache.subscribe(() => undefined);
+    await backend.finishRead();
+
+    const offline = cache.update('1', { title: 'Recycling' });
+    await backend.finishWrite(false, new ConnectionLost('tasks.update: TypeError: Failed to fetch'));
+    await expect(offline).rejects.toBeInstanceOf(ConnectionLost);
+    expect(titles(cache)).toEqual(['Bins']);
+    expect(heard).toHaveBeenCalledTimes(1);
+
+    const refused = cache.update('1', { title: 'Recycling' });
+    await backend.finishWrite(false);
+    await expect(refused).rejects.toThrow('refused');
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
   });
 
   it('says when no write is on its way, refused ones included, for a reload to wait on', async () => {
@@ -259,7 +331,7 @@ describe('CachedCollection', () => {
       expect(backend.source.subscribe).toHaveBeenCalledTimes(1);
 
       cache.subscribe(() => undefined);
-      expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: false });
+      expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: false, savedAt: null });
       expect(backend.source.list).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
@@ -283,12 +355,12 @@ describe('CachedCollection', () => {
 
       await backend.failRead();
       // Not an empty table: the screen must not show its empty state.
-      expect(cache.getSnapshot()).toEqual({ rows: [], loaded: false, failed: true });
+      expect(cache.getSnapshot()).toEqual({ rows: [], loaded: false, failed: true, savedAt: null });
 
       vi.advanceTimersByTime(1_000);
       expect(backend.source.list).toHaveBeenCalledTimes(2);
       await backend.finishRead();
-      expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: false });
+      expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: false, savedAt: null });
     });
 
     it('waits longer after each failure in a row', async () => {
@@ -317,7 +389,7 @@ describe('CachedCollection', () => {
 
       cache.retry();
       expect(backend.source.list).toHaveBeenCalledTimes(2);
-      expect(cache.getSnapshot()).toEqual({ rows: [], loaded: false, failed: false });
+      expect(cache.getSnapshot()).toEqual({ rows: [], loaded: false, failed: false, savedAt: null });
 
       await backend.failRead();
       expect(cache.getSnapshot().failed).toBe(true);
@@ -331,11 +403,11 @@ describe('CachedCollection', () => {
 
       backend.notify();
       await backend.failRead();
-      expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: true });
+      expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: true, savedAt: null });
 
       vi.advanceTimersByTime(1_000);
       await backend.finishRead();
-      expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: false });
+      expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: false, savedAt: null });
     });
 
     it('reads again at once when the browser comes back online or the tab is shown', async () => {
@@ -374,7 +446,7 @@ describe('CachedCollection', () => {
         away(30_000);
         expect(backend.source.list).toHaveBeenCalledTimes(2);
         // The rows stay on screen while the new read is out.
-        expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: false });
+        expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: false, savedAt: null });
         await backend.finishRead([task('1', 'Bins'), task('2', 'Dishes')]);
         expect(titles(cache)).toEqual(['Bins', 'Dishes']);
       } finally {
@@ -396,5 +468,262 @@ describe('CachedCollection', () => {
       window.dispatchEvent(new Event('online'));
       expect(backend.source.list).toHaveBeenCalledTimes(2);
     });
+  });
+
+  describe('with a device copy', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it('shows the saved rows while the first read is out, then the fresh ones', async () => {
+      const backend = controlledSource([task('1', 'Bins'), task('2', 'Dishes')]);
+      const cache = new CachedCollection(backend.source, keeperOf(await savedCopyWith([task('1', 'Bins')], 1_000)));
+      cache.subscribe(() => undefined);
+      await settleSaved();
+
+      expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: false, savedAt: 1_000 });
+
+      await backend.finishRead();
+      expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins'), task('2', 'Dishes')], loaded: true, failed: false, savedAt: null });
+    });
+
+    it('says the rows are fresh when the read finds nothing new', async () => {
+      const backend = controlledSource([task('1', 'Bins')]);
+      const cache = new CachedCollection(backend.source, keeperOf(await savedCopyWith([task('1', 'Bins')], 1_000)));
+      const heard = vi.fn();
+      cache.subscribe(heard);
+      await settleSaved();
+      heard.mockClear();
+
+      await backend.finishRead();
+      expect(cache.getSnapshot().savedAt).toBeNull();
+      expect(heard).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the saved rows on show, loaded, when the read fails', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const backend = controlledSource([]);
+      const cache = new CachedCollection(backend.source, keeperOf(await savedCopyWith([task('1', 'Bins')], 1_000)));
+      cache.subscribe(() => undefined);
+      await settleSaved();
+
+      await backend.failRead();
+      expect(cache.getSnapshot()).toEqual({ rows: [task('1', 'Bins')], loaded: true, failed: true, savedAt: 1_000 });
+    });
+
+    it('drops saved rows that arrive after the first read', async () => {
+      const keeper = controlledKeeper();
+      const backend = controlledSource([task('1', 'Recycling')]);
+      const cache = new CachedCollection(backend.source, keeper.keeper);
+      cache.subscribe(() => undefined);
+
+      await backend.finishRead();
+      await keeper.arrive({ rows: [task('1', 'Bins')], readAt: 1_000, newest: null });
+      expect(titles(cache)).toEqual(['Recycling']);
+      expect(cache.getSnapshot().savedAt).toBeNull();
+    });
+
+    it('lays a write confirmed before the saved rows arrive over them', async () => {
+      const keeper = controlledKeeper();
+      const backend = controlledSource([task('1', 'Bins')]);
+      const cache = new CachedCollection(backend.source, keeper.keeper);
+      cache.subscribe(() => undefined);
+
+      const update = cache.update('1', { title: 'Recycling' });
+      await backend.finishWrite();
+      await update;
+      // Nothing has loaded, so base is not the table: saving it would replace the copy with one row.
+      expect(keeper.keeper.save).not.toHaveBeenCalled();
+      await keeper.arrive({ rows: [task('1', 'Bins')], readAt: 1_000, newest: null });
+
+      expect(titles(cache)).toEqual(['Recycling']);
+      expect(cache.getSnapshot().savedAt).toBe(1_000);
+    });
+
+    it('saves nothing for a write the backend refuses', async () => {
+      const keeper = controlledKeeper();
+      const backend = controlledSource([task('1', 'Bins')]);
+      const cache = new CachedCollection(backend.source, keeper.keeper);
+      cache.subscribe(() => undefined);
+      await backend.finishRead();
+      vi.mocked(keeper.keeper.save).mockClear();
+
+      const update = cache.update('1', { title: 'Recycling' });
+      await backend.finishWrite(false);
+      await expect(update).rejects.toThrow('refused');
+
+      expect(keeper.keeper.save).not.toHaveBeenCalled();
+      expect(titles(cache)).toEqual(['Bins']);
+    });
+
+    it('saves what a read returns and what a write confirms, never an edit on its way', async () => {
+      const keeper = controlledKeeper();
+      const backend = controlledSource([task('1', 'Bins')]);
+      const cache = new CachedCollection(backend.source, keeper.keeper);
+      cache.subscribe(() => undefined);
+
+      await backend.finishRead();
+      expect(keeper.keeper.save).toHaveBeenLastCalledWith([task('1', 'Bins')], expect.any(Number));
+
+      const update = cache.update('1', { title: 'Recycling' });
+      expect(keeper.keeper.save).toHaveBeenCalledTimes(1);
+      await backend.finishWrite();
+      await update;
+      expect(keeper.keeper.save).toHaveBeenLastCalledWith([{ ...task('1', 'Recycling'), updatedAt: '2026-09-27T11:00:00.000Z' }], expect.any(Number));
+    });
+
+    it('saves nothing from a failed read, and an empty table as empty', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const keeper = controlledKeeper();
+      const backend = controlledSource([]);
+      const cache = new CachedCollection(backend.source, keeper.keeper);
+      cache.subscribe(() => undefined);
+
+      await backend.failRead();
+      expect(keeper.keeper.save).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1_000);
+      await backend.finishRead();
+      expect(keeper.keeper.save).toHaveBeenCalledWith([], expect.any(Number));
+    });
+
+    it('drops kept photos no recipe names once the recipes are saved', async () => {
+      vi.useFakeTimers();
+      const copy = await memoryCopies().open('u1');
+      await copy.savePhoto('f/a.jpg', new Blob(['a']));
+      await copy.savePhoto('f/b.jpg', new Blob(['b']));
+      const recipes = [{ ...task('r1', 'Soup'), photoId: 'f/a.jpg' }] as unknown as Recipe[];
+      const store = withCache(
+        {
+          ...createLocalStore('f'),
+          recipes: { list: async () => recipes, create: vi.fn(), update: vi.fn(), remove: vi.fn(), subscribe: () => () => undefined },
+        },
+        copy,
+      );
+
+      store.recipes.subscribe(() => undefined);
+      await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
+
+      expect(await copy.photo('f/a.jpg')).not.toBeNull();
+      expect(await copy.photo('f/b.jpg')).toBeNull();
+    });
+
+    it('treats the no-op copy as no copy: photos unwrapped, collections not kept', async () => {
+      const backend = createLocalStore('f-none');
+      const list = vi.spyOn(backend.shows, 'list');
+      const store = withCache(backend, noSavedCopy);
+
+      expect(store.photos).toBe(backend.photos);
+      await cacheOf<Base>(store.shows).keepSaved(60_000);
+      expect(list).not.toHaveBeenCalled();
+    });
+
+    it('reads and saves a collection nobody opened when its copy is missing or old, once', async () => {
+      vi.useFakeTimers();
+      const copy = await memoryCopies().open('u1');
+      const backend = controlledSource([task('1', 'Bins')]);
+      const cache = new CachedCollection(backend.source, keeperOf(copy));
+
+      const kept = cache.keepSaved(60_000);
+      await settleSaved();
+      await backend.finishRead();
+      await kept;
+      await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
+      expect((await copy.rows<Task>('f', 'tasks'))?.rows).toEqual([task('1', 'Bins')]);
+
+      await cache.keepSaved(60_000);
+      expect(backend.source.list).toHaveBeenCalledTimes(1);
+      expect(cache.getSnapshot().loaded).toBe(false);
+    });
+
+    it('saves Shows and Addresses in the background after sign-in, not History', async () => {
+      vi.useFakeTimers();
+      const copy = await memoryCopies().open('u1');
+      const store = withCache(createLocalStore('f-background'), copy);
+
+      preloadStore(store);
+      await vi.advanceTimersByTimeAsync(BACKGROUND_SAVE_MS + SAVE_EVERY_MS);
+
+      expect(await copy.rows('f-background', 'shows')).toMatchObject({ rows: [] });
+      expect(await copy.rows('f-background', 'addresses')).toMatchObject({ rows: [] });
+      expect(await copy.rows('f-background', 'taskCompletions')).toBeNull();
+    });
+  });
+});
+
+describe('showingSavedSince', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** A fresh copy of the module: collections other cases left open would count. */
+  async function freshCache() {
+    vi.resetModules();
+    return import('./cache');
+  }
+
+  it('stays null when fresh rows replace the saved ones quickly', async () => {
+    const { CachedCollection, SAVED_GRACE_MS, showingSavedSince } = await freshCache();
+    const backend = controlledSource([task('1', 'Bins')]);
+    const cache = new CachedCollection(backend.source, keeperOf(await savedCopyWith([task('1', 'Bins')], 1_000)));
+    cache.subscribe(() => undefined);
+    await settleSaved();
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await backend.finishRead();
+    await vi.advanceTimersByTimeAsync(SAVED_GRACE_MS);
+    expect(showingSavedSince()).toBeNull();
+  });
+
+  it('gives when the saved rows were read once their read has failed', async () => {
+    const { CachedCollection, showingSavedSince } = await freshCache();
+    const backend = controlledSource([]);
+    const cache = new CachedCollection(backend.source, keeperOf(await savedCopyWith([task('1', 'Bins')], 1_000)));
+    cache.subscribe(() => undefined);
+    await settleSaved();
+    expect(showingSavedSince()).toBeNull();
+
+    await backend.failRead();
+    expect(showingSavedSince()).toBe(1_000);
+  });
+
+  it('gives it once a read has been out for SAVED_GRACE_MS, and clears when the read lands', async () => {
+    const { CachedCollection, SAVED_GRACE_MS, showingSavedSince } = await freshCache();
+    const backend = controlledSource([task('1', 'Bins')]);
+    const cache = new CachedCollection(backend.source, keeperOf(await savedCopyWith([task('1', 'Bins')], 1_000)));
+    cache.subscribe(() => undefined);
+    await settleSaved();
+
+    await vi.advanceTimersByTimeAsync(SAVED_GRACE_MS - 1);
+    expect(showingSavedSince()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(showingSavedSince()).toBe(1_000);
+
+    await backend.finishRead();
+    expect(showingSavedSince()).toBeNull();
+  });
+
+  it('gives the oldest of several, and tells its listeners', async () => {
+    const { CachedCollection, onShowingSaved, showingSavedSince } = await freshCache();
+    const heard = vi.fn();
+    onShowingSaved(heard);
+    const older = controlledSource([]);
+    const newer = controlledSource([]);
+    new CachedCollection(older.source, keeperOf(await savedCopyWith([task('1', 'Bins')], 1_000))).subscribe(() => undefined);
+    new CachedCollection(newer.source, keeperOf(await savedCopyWith([task('2', 'Dishes')], 2_000))).subscribe(() => undefined);
+    await settleSaved();
+
+    await newer.failRead();
+    expect(showingSavedSince()).toBe(2_000);
+    await older.failRead();
+    expect(showingSavedSince()).toBe(1_000);
+    expect(heard).toHaveBeenCalledTimes(2);
   });
 });

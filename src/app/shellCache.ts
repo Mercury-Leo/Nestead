@@ -21,9 +21,12 @@
  *     or fails, and lets the download finish for the next launch;
  *   * waits on the server, as before, when nothing is kept yet.
  *
- * The kept files also answer the page's own requests for them. Everything
- * else (other build files, /api/*, Supabase) reaches the network as if there
- * were no worker. No service-worker globals here, so it runs under Vitest.
+ * Once the page is kept, the rest of its build (lazy chunks, fonts, the
+ * Hebrew strings: every file the page lists in `nestead-build-files`, see
+ * buildFiles()) is fetched behind it, so every page opens offline. The kept
+ * files answer the page's own requests for them. Everything else (/api/*,
+ * Supabase) reaches the network as if there were no worker. No
+ * service-worker globals here, so it runs under Vitest.
  */
 
 /** The worker's one cache: the kept page and its files. sw.ts drops caches by any other name. */
@@ -66,12 +69,70 @@ export function startFiles(html: string): string[] {
 }
 
 /**
- * Keeps the server's page once every file it starts with is kept too, then
- * drops the files the copy before started with. Resolves to the page to open.
- * Rejects when the page or a file could not be fetched, or the server sent
- * something that is not the app (an error page), and then keeps nothing new.
+ * The rest of the page's build, as `buildFileList()` in vite.config.ts lists
+ * it in the page: kept after the page, so every page opens offline. Only
+ * /assets/ paths; none for a page without the list.
  */
-async function keep(response: Response, cache: Cache, deps: ShellDeps): Promise<Response> {
+export function buildFiles(html: string): string[] {
+  const match = /<script[^>]*\bid="nestead-build-files"[^>]*>([^<]*)<\/script>/.exec(html);
+  if (match === null) return [];
+  try {
+    const list: unknown = JSON.parse(match[1] as string);
+    return Array.isArray(list) ? list.filter((file): file is string => typeof file === 'string' && file.startsWith('/assets/')) : [];
+  } catch {
+    return [];
+  }
+}
+
+interface Kept {
+  /** The page to open. */
+  response: Response;
+  /** The rest of the build's files, fetched after the page was kept. Never rejects. */
+  rest: Promise<void>;
+}
+
+/** How long one of the build's other files may take before it is left for the next launch. */
+export const REST_FILE_MS = 30_000;
+
+/** Drops what `wanted` does not name: the files of the copy before. Never rejects. */
+async function sweep(wanted: Set<string>, cache: Cache): Promise<void> {
+  try {
+    const stale = (await cache.keys()).filter((request) => !wanted.has(new URL(request.url).pathname));
+    await Promise.all(stale.map((request) => cache.delete(request)));
+  } catch {
+    // Storage that fails: the old files go on a later launch.
+  }
+}
+
+/**
+ * Fetches files not kept yet, one at a time; one that fails or takes longer
+ * than REST_FILE_MS (a hung connection) is left for the next launch.
+ */
+async function keepRest(files: string[], cache: Cache, deps: ShellDeps): Promise<void> {
+  for (const file of files) {
+    try {
+      if ((await cache.match(file)) !== undefined) continue;
+      const late = deps.wait(REST_FILE_MS).then(() => 'late' as const);
+      const store = deps.fetch(file).then(async (fetched) => {
+        if (fetched.ok) await cache.put(file, fetched);
+        return 'done' as const;
+      });
+      store.catch(() => undefined);
+      await Promise.race([store, late]);
+    } catch {
+      // Offline again, or storage full: the next launch tries the rest.
+    }
+  }
+}
+
+/**
+ * Keeps the server's page once every file it starts with is kept too, then
+ * drops the files of the copy before, behind it. Resolves to the page to open,
+ * with the sweep and the rest of its build still coming (Kept.rest). Rejects when the page or a start
+ * file could not be fetched, or the server sent something that is not the
+ * app (an error page), and then keeps nothing new.
+ */
+async function keep(response: Response, cache: Cache, deps: ShellDeps): Promise<Kept> {
   const type = response.headers.get('content-type') ?? '';
   if (!response.ok || !type.includes('text/html')) throw new Error(`Not the app's page: ${response.status} ${type}`);
   const html = await response.clone().text();
@@ -89,11 +150,10 @@ async function keep(response: Response, cache: Cache, deps: ShellDeps): Promise<
   // Only once its files are in: a copy whose files are missing would hang just the same.
   await cache.put(SHELL_KEY, new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } }));
 
-  const wanted = new Set([SHELL_KEY, ...files]);
-  for (const request of await cache.keys()) {
-    if (!wanted.has(new URL(request.url).pathname)) await cache.delete(request);
-  }
-  return response;
+  const later = buildFiles(html).filter((file) => !files.includes(file));
+  const wanted = new Set([SHELL_KEY, ...files, ...later]);
+  // The page opens without waiting on the old build's sweep: it runs ahead of the rest.
+  return { response, rest: sweep(wanted, cache).then(() => keepRest(later, cache, deps)) };
 }
 
 export interface Opening {
@@ -112,25 +172,29 @@ export function openPage(fresh: Promise<Response>, deps: ShellDeps): Opening {
   // Storage that fails (full, corrupt) is nothing kept: the app still opens from the server.
   const kept = cache.then((open) => open.match(SHELL_KEY)).catch(() => undefined);
   const arrived = cache.then((open) => fresh.then((response) => keep(response, open, deps)));
+  const page = arrived.then((done) => done.response);
 
   const response = kept.then(async (copy) => {
     // Nothing to fall back on: the server's answer, as before there was a worker.
-    if (copy === undefined) return arrived.catch(() => fresh);
+    if (copy === undefined) return page.catch(() => fresh);
     const late = deps.wait(SHELL_WAIT_MS).then(() => undefined);
-    return (await Promise.race([arrived, late]).catch(() => undefined)) ?? copy;
+    return (await Promise.race([page, late]).catch(() => undefined)) ?? copy;
   });
 
-  return { response, finished: arrived.then(() => undefined, () => undefined) };
+  return { response, finished: arrived.then((done) => done.rest, () => undefined) };
 }
 
 /**
  * Fetches the server's page and its files and keeps them: when the worker
  * starts on a page that opened without it, and before a reload onto a new
- * build (update.ts), so the reload opens it straight from the copy.
+ * build (update.ts), so the reload opens it straight from the copy. Resolves
+ * once the page and its start files are kept; `rest`, the build's other
+ * files, is still on its way and never rejects.
  */
-export async function refreshShell(deps: ShellDeps): Promise<void> {
+export async function refreshShell(deps: ShellDeps): Promise<{ rest: Promise<void> }> {
   const cache = await deps.caches.open(SHELL_CACHE);
-  await keep(await deps.fetch(SHELL_KEY), cache, deps);
+  const { rest } = await keep(await deps.fetch(SHELL_KEY), cache, deps);
+  return { rest };
 }
 
 /** A build file from the kept copy, else (or when storage fails) from the network as usual. */
