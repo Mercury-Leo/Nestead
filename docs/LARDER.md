@@ -32,7 +32,7 @@ placeholder, stars, badges, step text).
   through Supabase and pass the same backend contract. Only cook-mode timers
   stay on the device.
 - **One shell, one look.** Larder's sidebar and tab bar became Nestead's. The
-  board is the first item and the home page; the kitchen items sit under a
+  board is the first item and the home page (since 2026-12-18 `/` is Home and the board is `/board`); the kitchen items sit under a
   "Larder" heading. The board adopted Larder's palette and fonts; its
   behaviour did not change. The old dark mode went with it, since the kitchen
   design had none. Dark mode has since come back as "Slate and clay": the same
@@ -52,10 +52,10 @@ placeholder, stars, badges, step text).
 
 ## Where it differs from the Larder brief
 
-- **Routes.** `/` is the board, so the library is `/library`.
+- **Routes.** `/` is Home and the board is `/board`, so the library is `/library`.
 - **Tab bar.** The bar had six tabs, not five: Board, Lists, Library, Search, Pantry,
   Profile. Member switching and sign-out stay on the board page. Since
-  2026-10-04 the bar holds sections (four pinned, then More) and the Larder's
+  2026-10-04 the bar holds sections (four pinned, then More) (since 2026-12-18: Home plus up to four pinned pages, no More; see `src/app/README.md`) and the Larder's
   pages are pills; see `src/app/README.md`.
 - **The shopping list is for everything, not only food**, so it sits with the
   board, above the "Larder" heading, and its screen lives in `features/lists/`.
