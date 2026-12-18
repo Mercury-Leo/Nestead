@@ -2,7 +2,7 @@
 // warm load, CPU 4x slower, summed by function (self time). With --drag, the
 // profile covers dragging the first task past three cards instead.
 //
-//   node scripts/perf/profile.mjs <demoDist> --data <demodata.json> [--size heavy] [--path /] [--ready .card] [--top 25] [--drag]
+//   node scripts/perf/profile.mjs <demoDist> --data <demodata.json> [--size heavy] [--path /board] [--ready .card] [--top 25] [--drag]
 //
 // Profile a build made with `build.minify: false` (or source maps) to read
 // function names; a minified one still shows which file the time is in.
@@ -17,7 +17,7 @@ const option = (name, fallback) => {
 const dist = args[0];
 const DATA = option('data', undefined);
 const SIZE = option('size', 'heavy');
-const PATH = option('path', '/');
+const PATH = option('path', '/board');
 const READY = option('ready', '.card');
 const TOP = Number(option('top', '25'));
 const DRAG = args.includes('--drag');
