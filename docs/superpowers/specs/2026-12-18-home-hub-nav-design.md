@@ -8,7 +8,7 @@
 
 ## 1. Problem
 
-The phone bar holds four pinned *sections* plus More (`src/app/sections.ts`, `src/app/Nav.tsx`, [2026-10-04 sections spec](2026-10-04-sections-nav-design.md)). A page inside a section that isn't pinned sits three taps deep, behind pills that are easy to miss: Addresses is More → Family → the Addresses pill. Every new section starts under More, so the more the app grows, the more of it ends up two or three taps away. Family is also a catch-all: it holds the family (invite, members), this device's settings (theme, language), a family-wide setting (the AI key) and a second page (Addresses). The signed-in app has no way to sign out.
+The phone bar holds four pinned *sections* plus More (`src/app/sections.ts`, `src/app/Nav.tsx`, [2026-10-04 sections spec](2026-10-04-sections-nav-design.md)). A page inside a section that isn't pinned sits three taps deep, behind pills that are easy to miss: Addresses is More → Family → the Addresses pill. Every new section starts under More, so the more the app grows, the more of it ends up two or three taps away. Family is also a catch-all: it holds the family (invite, members), this device's settings (theme, language), a family-wide setting (the AI key) and a second page (Addresses). Sign out sits only in the Board's header.
 
 ## 2. Decisions
 
@@ -83,7 +83,7 @@ A new screen in `src/features/home/HomePage.tsx`, imported eagerly like the Boar
 
 - **`src/features/settings/`** (new):
   - `SettingsPage.tsx`, titled Settings, with an "On this device" card (the theme toggle and the language picker, moved from `FamilyPage.tsx`) and the AI assistant card (`AiCard.tsx`, moved with its styles and tests).
-  - A Sign out button calls `useSession().signOut()`, with no confirmation: signing in again undoes it. In demo mode that returns to the member picker, as `demoSession.tsx` does today.
+  - A Sign out button calls `useSession().signOut()`, with no confirmation: signing in again undoes it. In demo mode that returns to the member picker, as `demoSession.tsx` does today. The Board's header keeps its own Sign out.
   - Below 1024px this page is the only place to change the theme, and at every width the only place to change the language. That rule moves here from the Family README.
 - **`src/features/family/FamilyPage.tsx`** keeps the invite card (link, share, code, New code) and Members. Its title becomes Family; the subtitle stays the family's name.
 - **`src/features/addresses/`**: `src/features/family/addresses/` moves here unchanged, README and tests included. `src/i18n/literals.test.ts` skips files by path, but none of its patterns names `family/` or `addresses/`, so the move changes nothing it checks.
