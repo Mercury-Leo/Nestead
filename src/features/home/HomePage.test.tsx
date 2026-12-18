@@ -203,6 +203,15 @@ describe('Everything', () => {
     expect(status(host)).toBe('');
   });
 
+  it('does not save the defaults when a pin is refused', async () => {
+    const host = await render();
+    expect(readPreference('f-test', PAGE_PINS_PREFERENCE)).toBeUndefined();
+    await click(button(host, i18n.t('nav.editBar')));
+    await click(tile(host, i18n.t('nav.addresses')));
+    expect(status(host)).toBe(i18n.t('nav.barFull'));
+    expect(readPreference('f-test', PAGE_PINS_PREFERENCE)).toBeUndefined();
+  });
+
   it('has no Edit bar on desktop, where there is no bar', async () => {
     desktop = true;
     const host = await render();

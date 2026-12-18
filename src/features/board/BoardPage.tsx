@@ -10,9 +10,8 @@ import { retryCollections, useCollectionState } from '../../data/useCollection';
 import { Board } from './Board';
 
 /**
- * The board as a page in the shell. Who you are, signing out and the way to
- * the family page live here, as they did in the old header: the board is still
- * home.
+ * The board as a page in the shell, at /board. It keeps who you are, Sign out
+ * and the Family link in its header, as it did when it was home.
  */
 export function BoardPage(): JSX.Element {
   const { t } = useTranslation();

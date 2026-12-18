@@ -344,8 +344,8 @@ Postgres holds ciphertext only. The answer is validated into `ImportedRecipe`,
 never repaired, and nothing is saved until the person confirms the preview. See
 [the design](superpowers/specs/2026-10-03-ai-recipe-extraction-design.md).
 
-**Screens load lazily.** The board is home, so each kitchen screen is its own
-chunk, fetched on first visit. An error boundary around the routes turns a
+**Screens load lazily.** Home and the board load up front; each kitchen
+screen is its own chunk, fetched on first visit. An error boundary around the routes turns a
 chunk that has gone missing (a tab left open across a deploy) into a Reload
 button rather than a blank page.
 

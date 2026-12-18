@@ -29,7 +29,8 @@ export function Everything(): JSX.Element {
 
   const toggle = (path: string): void => {
     const result = togglePin(pins, path);
-    setPins(result.pins);
+    // A refused pin saves nothing: a device on the defaults would otherwise freeze them.
+    if (result.refused === undefined) setPins(result.pins);
     setRefused(result.refused);
   };
 

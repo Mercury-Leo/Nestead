@@ -25,8 +25,8 @@ Home (`/`), the first screen: what needs doing, the pages this device visited la
 
 ## Rules & gotchas
 - Never show a count for rows that have not arrived, 0 included: a failed first read is the failed line, not an empty card (`../../components/LoadFailed.tsx` states the same rule for pages).
-- Pins go through `usePins()`, never component state: the bar is on screen with Home and must change with each toggle (`../../app/navPrefs.ts`).
+- Pins go through `usePins()`, never component state: the bar is on screen with Home and must change with each toggle (`../../app/navPrefs.ts`). A refused pin is not saved, or a device on the defaults would freeze them (`Everything.tsx`).
 - A new page needs nothing here: it appears in Everything from `SECTIONS`. A new card needs its collection's `loaded` and `failed`, like the two here.
 
 ## Tests
-`counts.test.ts`: open, due today and late, a done task counting for none, an empty board, what is left to buy. `HomePage.test.tsx` (local store, with the phone's bar): the cards' names with their counts; no number while the tasks' first read is on its way; the failed line, never 0, then Try again reading the count; Recently from the preference, hidden without one; Everything's groups and links; Edit bar refusing a fifth pin, unpinning and pinning with the bar following, the saved pins, and Done; no Edit bar on desktop.
+`counts.test.ts`: open, due today and late, a done task counting for none, an empty board, what is left to buy. `HomePage.test.tsx` (local store, with the phone's bar): the cards' names with their counts; no number while the tasks' first read is on its way; the failed line, never 0, then Try again reading the count; Recently from the preference, hidden without one; Everything's groups and links; Edit bar refusing a fifth pin (and saving nothing when it does, so a device on the defaults keeps following them), unpinning and pinning with the bar following, the saved pins, and Done; no Edit bar on desktop.

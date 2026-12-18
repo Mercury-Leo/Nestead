@@ -14,7 +14,7 @@ The phone bar holds four pinned *sections* plus More (`src/app/sections.ts`, `sr
 
 - **D1 Home opens first.** Home takes `/`; the Board moves to `/board`. The installed app's `start_url` (`/`), the brand link, the router's catch-all and old bookmarks to `/` all land on Home, one tap from the Board.
 - **D2 The bar is Home plus up to four pinned pages.** Home is always the first tab and can't be unpinned. Any other page can be pinned: Addresses, Diet, History. More and its sheet go away; Home is where every page lives.
-- **D3 Pins stay per person and per device**, as a preference with no database change. Each section pinned today becomes that section's first page, so nobody's bar changes when this ships.
+- **D3 Pins stay per family and per device** (device preferences are keyed by family id, as Recently is), as a preference with no database change. Each section pinned today becomes that section's first page, so nobody's bar changes when this ships.
 - **D4 Home's top shows live counts the app already has:** the Board (open tasks, how many due today and how many late) and Lists (items left to buy). Then this device's three most recent pages, then every page grouped by section.
 - **D5 Settings is its own section** (`/settings`): this device's theme and language, the AI assistant, and Sign out. **Family** (`/family`) keeps the invite link, the join code and the members. **Addresses** (`/addresses`) is a section of its own.
 - **D6 `sections.ts` stays the one list.** The bar, Home, the sidebar and the page pills all render from `SECTIONS`. Home is a section with one page. Rejected: flattening `SECTIONS` into a list of pages with a `section` field. The sidebar, the pills and Home's groups all want sections, so each of them would have to rebuild the grouping.
@@ -83,7 +83,7 @@ A new screen in `src/features/home/HomePage.tsx`, imported eagerly like the Boar
 
 - **`src/features/settings/`** (new):
   - `SettingsPage.tsx`, titled Settings, with an "On this device" card (the theme toggle and the language picker, moved from `FamilyPage.tsx`) and the AI assistant card (`AiCard.tsx`, moved with its styles and tests).
-  - A Sign out button calls `useSession().signOut()`, with no confirmation: signing in again undoes it. In demo mode that returns to the member picker, as `demoSession.tsx` does today. The Board's header keeps its own Sign out.
+  - A Sign out button calls `useSession().signOut()`, with no confirmation: signing in again undoes it. In demo mode that clears the chosen member and the demo carries on as its first member, as `demoSession.tsx` does today. The Board's header keeps its own Sign out.
   - Below 1024px this page is the only place to change the theme, and at every width the only place to change the language. That rule moves here from the Family README.
 - **`src/features/family/FamilyPage.tsx`** keeps the invite card (link, share, code, New code) and Members. Its title becomes Family; the subtitle stays the family's name.
 - **`src/features/addresses/`**: `src/features/family/addresses/` moves here unchanged, README and tests included. `src/i18n/literals.test.ts` skips files by path, but none of its patterns names `family/` or `addresses/`, so the move changes nothing it checks.

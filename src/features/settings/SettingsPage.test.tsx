@@ -125,6 +125,29 @@ describe('the settings page', () => {
     expect(signOut).toHaveBeenCalledTimes(1);
     expect(document.querySelector('dialog[open]')).toBeNull();
   });
+
+  it('disables Sign out while signing out and enables it again afterwards', async () => {
+    let finish: () => void = () => {};
+    const signOut = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const page = await render(<SettingsPage />, { ...signedIn([alex, sam]), signOut });
+    const button = (): HTMLButtonElement | undefined =>
+      [...page.querySelectorAll('button')].find((b) => b.textContent === i18n.t('common.signOut'));
+    await act(async () => button()?.click());
+    expect(button()?.disabled).toBe(true);
+    await act(async () => finish());
+    expect(button()?.disabled).toBe(false);
+  });
+
+  it('enables Sign out again when signing out fails, without throwing', async () => {
+    const signOut = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    const page = await render(<SettingsPage />, { ...signedIn([alex, sam]), signOut });
+    const button = [...page.querySelectorAll('button')].find((b) => b.textContent === i18n.t('common.signOut'));
+    await act(async () => button?.click());
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(button?.disabled).toBe(false);
+  });
 });
 
 /* The AI assistant card: the free reads, the family's own key, and the model. */
