@@ -6,7 +6,7 @@ import { formatDate, i18n } from '../i18n';
 /**
  * Nestead's /api/ai routes (server/ai) from the browser: the member's token
  * on every call, answers sorted into typed outcomes, and error codes in
- * words. Shared by the import screen and the Family page.
+ * words. Shared by the import screen and the Settings page.
  */
 
 export type FamilyAi = NonNullable<Session['ai']>;
