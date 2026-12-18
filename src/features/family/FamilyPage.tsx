@@ -4,23 +4,20 @@ import { useTranslation } from 'react-i18next';
 import { inviteLink } from '../../auth/invite';
 import { useSession } from '../../auth/session';
 import { PageHeader } from '../../components/PageHeader';
-import { ThemeToggle } from '../../components/theme/ThemeToggle';
-import { Button, SelectButton, Sheet } from '../../components/ui';
-import { LOCALES, formatNumber, useLocale } from '../../i18n';
-import { AiCard } from './AiCard';
+import { Button, Sheet } from '../../components/ui';
+import { formatNumber } from '../../i18n';
 import s from './FamilyPage.module.css';
 
 /**
  * Who is in the family, and the link and code that let somebody else in. They
  * are always here, unlike the board's banner, which only shows while you are
- * alone.
+ * alone. This device's settings and the AI assistant are on the Settings page.
  */
 
 /** The share sheet where there is one (phones, mostly); otherwise the link is copied. */
 const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 export function FamilyPage(): JSX.Element {
   const { t } = useTranslation();
-  const { locale, setLocale } = useLocale();
   const { me, members, family, rotateJoinCode, refreshFamily } = useSession();
 
   const [copied, setCopied] = useState<'code' | 'link' | null>(null);
@@ -155,31 +152,6 @@ export function FamilyPage(): JSX.Element {
               </li>
             ))}
           </ul>
-        </section>
-
-        <AiCard />
-
-        {/* Theme and language belong to this device, which the heading says for both. */}
-        <section className={s.card} aria-labelledby="device-title">
-          <h2 id="device-title" className={s.cardTitle}>
-            {t('family.device')}
-          </h2>
-          <div className={s.setting}>
-            <span className={s.settingLabel}>{t('theme.label')}</span>
-            <ThemeToggle />
-          </div>
-          {/* A build with a single language has nothing to choose. */}
-          {LOCALES.length > 1 && (
-            <div className={s.setting}>
-              <span className={s.settingLabel}>{t('locale.title')}</span>
-              <SelectButton
-                label={t('locale.label')}
-                value={locale}
-                onChange={setLocale}
-                options={LOCALES.map((option) => ({ value: option.code, label: option.name }))}
-              />
-            </div>
-          )}
         </section>
       </div>
 

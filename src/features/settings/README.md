@@ -1,0 +1,34 @@
+# settings
+The Settings page (`/settings`): this device's theme and language, the family's AI assistant, and Sign out.
+
+## Files
+| File | Responsibility |
+| --- | --- |
+| `SettingsPage.tsx` (+ `SettingsPage.module.css`) | The page: an "On this device" card with the theme toggle and the language picker, the AI card, and Sign out. |
+| `AiCard.tsx` | The "AI assistant" card: the free reads left, or the family's own OpenRouter key (its last four characters, who added it and when), a write-only key `Sheet`, a Remove confirmation `Sheet`, and the model choice. Styles live in `SettingsPage.module.css`. |
+| `SettingsPage.test.tsx` | Renders this page with a signed-in session's shape, and the AI card with stubbed `fetch` and a stubbed `Session.ai`. |
+
+## How it works
+- The language picker shows only when `LOCALES` has more than one entry (`SettingsPage.tsx`, `../../i18n/i18n.ts`).
+- Sign out calls `useSession().signOut()` with no confirmation: signing in again undoes it. In demo mode it returns to the member picker. While it is under way the button is disabled; a failed one brings it back. The Board's header has a Sign out of its own (`../board/BoardPage.tsx`).
+- The AI card has three layouts: no `Session.ai` (demo) shows a note; no family key shows the free reads left and "Add family OpenRouter key"; a key shows its last four characters, who added it ("a former member" once they have left) and when, the model choice, Replace and Remove (`AiCard.tsx`, `../../auth/session.tsx`).
+- The card knows its status as `loading`, `failed` or `ready`, and only `ready` picks a layout. While loading it shows only the title and "Loading…"; when `status()` fails, on mount or in the refresh after a save, Remove or model change, it says `settings.ai.failed` with a Retry button. Add shows only once the status is known to have no key, since an unknown status must not offer to add a key to a family that has one (`AiCard.tsx`).
+- The status is read when the card mounts, not through realtime, since the AI tables are not in the publication: another member's change shows on the next visit (`AiCard.tsx`).
+- The key field is write-only. It is a password field with autocomplete off, cleared before `saveFamilyKey()` is awaited, disabled while the key is checked (so nothing typed meanwhile stays in state), cleared again on success without waiting for the dialog's close event, and never put in storage, router state, a log or an error message; nothing shows the key again, only its last four characters. A refused key shows `aiErrorMessage()` and an empty field (`AiCard.tsx`, `../../ai/client.ts`).
+- Remove asks in a `Sheet` before calling `clearKey()`; the free models are used again afterwards. A failed Remove or model save says `settings.ai.failed`, never the server's own words (`AiCard.tsx`).
+- The model is "Free models" (saved as `null`) or a typed OpenRouter id, checked in the field against the pattern the server and database check: `vendor/model`, lower case, at most 100 characters, optional `:free`, not starting with `openrouter/` (`AiCard.tsx`, `../../../server/ai/openrouter.ts`, `../../../supabase/schema.sql`).
+
+## Connections
+- Uses: `../../auth/session.tsx`, `../../ai/client.ts` (`saveFamilyKey`, `aiErrorMessage`), `../../components/` (PageHeader, ui, theme/ThemeToggle), `../../i18n/`.
+- Used by: `../../app/AppRoutes.tsx` (lazy, and not waiting for the kitchen).
+
+## Rules & gotchas
+- This page is the only place to change language, and below 1024px the only place to change theme: the sidebar with its toggle shows from 1024px (`../../app/Shell.module.css`).
+- In demo mode there is no `ai`; the AI card shows a note (`AiCard.tsx`).
+- Links inside translations use `<a>…</a>` with `components={{ a: <a href=… /> }}`, not `<link>`: `link` is an HTML void element, so `<Trans>` drops the words out of the anchor and leaves an empty link (`AiCard.tsx`, `SettingsPage.test.tsx`).
+- Never show a raw error from `clearKey()` or `setModel()`: a database check-constraint error can carry the stored row in its details (`AiCard.tsx`).
+
+## Tests
+`SettingsPage.test.tsx` (jsdom): the page is titled Settings, with theme and language under "On this device" and the AI card; Sign out calls `signOut()` once, with no dialog.
+
+The AI card, with a stubbed `fetch` and `Session.ai`: the free reads left and Add; the key line, Replace, Remove and the model choice, or "a former member"; the demo note. While `status()` is pending the card has no button, and when it rejects the card shows the failed line and Retry, never Add, also when the refresh after a save, Remove or model change fails; Retry then shows the right layout. Saving a key sends it, empties the field before the answer, disables it while the request is pending, and leaves the key in no input, no page text or attribute and no storage, also after a refusal or a failed token (which asks the member to sign in again, as `src/ai/client.ts` answers it `unauthorized`); a success empties the key itself; Cancel forgets a typed key. Remove asks first, records `clear`, and says `settings.ai.failed` when it fails. Model ids the server would refuse show the error and record nothing; a valid one records `model:<id>`, and Free models records `model:null`. jsdom has no modal `<dialog>`, so the test file stubs `showModal()` and `close()`.

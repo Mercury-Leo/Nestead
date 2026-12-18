@@ -18,7 +18,7 @@ The browser side of `/api/ai`: send a pasted recipe, a link or a new family key 
 
 ## Connections
 - Uses: `../../server/ai` and `../../server/import` (types only), `../auth/session.tsx` (the `Session` type) and `../i18n`.
-- Used by: `../features/larder/import/` (reading pasted text or a link) and `../features/family/` (saving the family key).
+- Used by: `../features/larder/import/` (reading pasted text or a link) and `../features/settings/` (saving the family key, `AiCard.tsx`).
 
 ## Rules & gotchas
 - Types only from `server/` (`import type`); a value import would put server code in the bundle.

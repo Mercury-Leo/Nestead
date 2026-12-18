@@ -7,7 +7,7 @@ import { useSession } from '../../auth/session';
 import { Button, Segmented, Sheet, TextField } from '../../components/ui';
 import type { AiStatus } from '../../domain/types';
 import { formatDate } from '../../i18n';
-import s from './FamilyPage.module.css';
+import s from './SettingsPage.module.css';
 
 /**
  * The family's AI reading: free reads left, or the family's own OpenRouter
@@ -54,9 +54,9 @@ export function AiCard(): JSX.Element {
     return (
       <section className={s.card} aria-labelledby="ai-title">
         <h2 id="ai-title" className={s.cardTitle}>
-          {t('family.ai.title')}
+          {t('settings.ai.title')}
         </h2>
-        <p className={s.muted}>{t('family.ai.demo')}</p>
+        <p className={s.muted}>{t('settings.ai.demo')}</p>
       </section>
     );
   }
@@ -75,7 +75,7 @@ export function AiCard(): JSX.Element {
     }
     setBusy(false);
     if (outcome === null) {
-      setError(t('family.ai.failed'));
+      setError(t('settings.ai.failed'));
       return;
     }
     if (outcome.kind === 'error') {
@@ -96,7 +96,7 @@ export function AiCard(): JSX.Element {
       await refresh();
     } catch {
       // Never the server's own words: they can carry more than the member should see.
-      setError(t('family.ai.failed'));
+      setError(t('settings.ai.failed'));
     } finally {
       setBusy(false);
     }
@@ -111,7 +111,7 @@ export function AiCard(): JSX.Element {
       await ai.setModel(modelMode === 'free' ? null : chosen);
       await refresh();
     } catch {
-      setError(t('family.ai.failed'));
+      setError(t('settings.ai.failed'));
     }
   };
 
@@ -119,12 +119,12 @@ export function AiCard(): JSX.Element {
   return (
     <section className={s.card} aria-labelledby="ai-title">
       <h2 id="ai-title" className={s.cardTitle}>
-        {t('family.ai.title')}
+        {t('settings.ai.title')}
       </h2>
       {view.kind === 'loading' && <p className={s.muted}>{t('common.loading')}</p>}
       {view.kind === 'failed' && (
         <>
-          <p className={s.muted}>{t('family.ai.failed')}</p>
+          <p className={s.muted}>{t('settings.ai.failed')}</p>
           <div>
             <Button
               icon={RefreshCw}
@@ -133,14 +133,14 @@ export function AiCard(): JSX.Element {
                 void refresh();
               }}
             >
-              {t('family.ai.retry')}
+              {t('settings.ai.retry')}
             </Button>
           </div>
         </>
       )}
       {view.kind === 'ready' && familyKey === undefined && (
         <>
-          <p className={s.muted}>{t('family.ai.free', { left: view.status.free.left, limit: view.status.free.limit })}</p>
+          <p className={s.muted}>{t('settings.ai.free', { left: view.status.free.left, limit: view.status.free.limit })}</p>
           <div>
             <Button
               variant="primary"
@@ -150,7 +150,7 @@ export function AiCard(): JSX.Element {
                 setSheet('key');
               }}
             >
-              {t('family.ai.add')}
+              {t('settings.ai.add')}
             </Button>
           </div>
         </>
@@ -158,27 +158,27 @@ export function AiCard(): JSX.Element {
       {view.kind === 'ready' && familyKey !== undefined && (
         <>
           <p className={s.muted}>
-            {t('family.ai.keyLine', {
+            {t('settings.ai.keyLine', {
               hint: familyKey.hint,
-              name: familyKey.setByName ?? t('family.ai.formerMember'),
+              name: familyKey.setByName ?? t('settings.ai.formerMember'),
               date: formatDate(familyKey.updatedAt, { day: 'numeric', month: 'short' }),
             })}
           </p>
           <div className={s.aiModel}>
             <Segmented
               wrap
-              label={t('family.ai.model')}
+              label={t('settings.ai.model')}
               value={modelMode}
               onChange={setModelMode}
               options={[
-                { value: 'free', label: t('family.ai.modelFree') },
-                { value: 'chosen', label: t('family.ai.modelChosen') },
+                { value: 'free', label: t('settings.ai.modelFree') },
+                { value: 'chosen', label: t('settings.ai.modelChosen') },
               ]}
             />
             {modelMode === 'chosen' && (
               <>
                 <TextField
-                  label={t('family.ai.modelId')}
+                  label={t('settings.ai.modelId')}
                   showLabel
                   dir="ltr"
                   // i18n: an example model id, not words.
@@ -189,20 +189,20 @@ export function AiCard(): JSX.Element {
                 />
                 <p className={s.muted}>
                   <Trans
-                    i18nKey="family.ai.modelHelp"
+                    i18nKey="settings.ai.modelHelp"
                     components={{ a: <a href="https://openrouter.ai/models?supported_parameters=structured_outputs" target="_blank" rel="noreferrer" /> }}
                   />
                 </p>
                 {!modelValid && chosen !== '' && (
                   <p className={s.error} role="alert">
-                    {t('family.ai.modelInvalid')}
+                    {t('settings.ai.modelInvalid')}
                   </p>
                 )}
               </>
             )}
             <div>
               <Button onClick={() => void saveModel()} disabled={!modelValid}>
-                {t('family.ai.saveModel')}
+                {t('settings.ai.saveModel')}
               </Button>
             </div>
           </div>
@@ -214,7 +214,7 @@ export function AiCard(): JSX.Element {
                 setSheet('key');
               }}
             >
-              {t('family.ai.replace')}
+              {t('settings.ai.replace')}
             </Button>
             <Button
               variant="ghost"
@@ -224,7 +224,7 @@ export function AiCard(): JSX.Element {
                 setSheet('remove');
               }}
             >
-              {t('family.ai.remove')}
+              {t('settings.ai.remove')}
             </Button>
           </div>
         </>
@@ -243,7 +243,7 @@ export function AiCard(): JSX.Element {
             setSheet(null);
           }
         }}
-        title={t('family.ai.keySheet.title')}
+        title={t('settings.ai.keySheet.title')}
         footer={
           <>
             <Button
@@ -254,16 +254,16 @@ export function AiCard(): JSX.Element {
                 setSheet(null);
               }}
             >
-              {t('family.ai.keySheet.cancel')}
+              {t('settings.ai.keySheet.cancel')}
             </Button>
             <Button variant="primary" size="lg" icon={KeyRound} disabled={busy || key.trim() === ''} onClick={() => void saveKey()}>
-              {busy ? t('family.ai.keySheet.saving') : t('family.ai.keySheet.save')}
+              {busy ? t('settings.ai.keySheet.saving') : t('settings.ai.keySheet.save')}
             </Button>
           </>
         }
       >
         <TextField
-          label={t('family.ai.keySheet.label')}
+          label={t('settings.ai.keySheet.label')}
           showLabel
           type="password"
           disabled={busy}
@@ -274,9 +274,9 @@ export function AiCard(): JSX.Element {
           onChange={(event) => setKey(event.target.value)}
         />
         <p className={s.sheetText}>
-          <Trans i18nKey="family.ai.keySheet.get" components={{ a: <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer" /> }} />
+          <Trans i18nKey="settings.ai.keySheet.get" components={{ a: <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer" /> }} />
         </p>
-        <p className={s.sheetText}>{t('family.ai.keySheet.limit')}</p>
+        <p className={s.sheetText}>{t('settings.ai.keySheet.limit')}</p>
         {error !== null && (
           <p className={s.error} role="alert">
             {error}
@@ -289,19 +289,19 @@ export function AiCard(): JSX.Element {
         onClose={() => {
           if (!busy) setSheet(null);
         }}
-        title={t('family.ai.removeSheet.title')}
+        title={t('settings.ai.removeSheet.title')}
         footer={
           <>
             <Button size="lg" disabled={busy} onClick={() => setSheet(null)}>
-              {t('family.ai.removeSheet.keep')}
+              {t('settings.ai.removeSheet.keep')}
             </Button>
             <Button variant="primary" size="lg" icon={Trash2} disabled={busy} onClick={() => void remove()}>
-              {busy ? t('family.ai.removeSheet.removing') : t('family.ai.remove')}
+              {busy ? t('settings.ai.removeSheet.removing') : t('settings.ai.remove')}
             </Button>
           </>
         }
       >
-        <p className={s.sheetText}>{t('family.ai.removeSheet.body')}</p>
+        <p className={s.sheetText}>{t('settings.ai.removeSheet.body')}</p>
         {error !== null && (
           <p className={s.error} role="alert">
             {error}

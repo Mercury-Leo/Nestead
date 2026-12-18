@@ -211,7 +211,7 @@
     }
   },
   "family": {
-    "title": "Settings",
+    "title": "Family",
     "invite": {
       "title": "Invite someone",
       "demo": "Demo mode: everyone’s already here.",
@@ -230,14 +230,17 @@
     },
     "members": "Members",
     "you": "You",
-    "device": "On this device",
     "confirm": {
       "title": "Get a new join code?",
       "keep": "Keep this one",
       "changing": "Changing…",
       "body": "The current code and invite link stop working straight away. Everyone already in the family stays in; only people who have not joined yet will need the new code or link.",
       "failed": "Could not change the code"
-    },
+    }
+  },
+  "settings": {
+    "title": "Settings",
+    "device": "On this device",
     "ai": {
       "title": "AI assistant",
       "demo": "AI reading needs a signed-in family.",
