@@ -1,23 +1,22 @@
-import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Ellipsis, Leaf, Pin } from 'lucide-react';
+import { Leaf } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSession } from '../auth/session';
 import { Brand } from '../components/Brand';
 import { ThemeToggle } from '../components/theme/ThemeToggle';
-import { Button, cx, ForwardChevron, Sheet, Tag } from '../components/ui';
-import { readPreference, writePreference } from '../data/local/localStore';
+import { ForwardChevron, Tag, cx } from '../components/ui';
 import { useCollection } from '../data/useCollection';
 import { useKitchen } from '../features/larder/KitchenContext';
 import { ruleLabels } from '../features/larder/labels';
 import { formatNumber } from '../i18n';
-import { MAX_PINS, PINS_PREFERENCE, SECTIONS, isPinnable, locate, resolvePins, togglePin } from './sections';
-import type { PinRefusal, Section, SectionId, SectionPage } from './sections';
+import { usePins } from './navPrefs';
+import { HOME_PATH, SECTIONS, litTab, locate, pageAt } from './sections';
+import type { Section, SectionPage } from './sections';
 import s from './Shell.module.css';
 import { warmPage } from './warm';
 
 /**
- * The sidebar on desktop and the tab bar on phones, both drawn from SECTIONS
+ * The sidebar on desktop and the phone's bar, both drawn from SECTIONS
  * (sections.ts). Links are plain <Link>s with aria-current set here: NavLink
  * would also mark a section header as the current page.
  *
@@ -30,8 +29,8 @@ type Here = ReturnType<typeof locate>;
 
 type WarmProps = Pick<JSX.IntrinsicElements['a'], 'onPointerEnter' | 'onPointerDown' | 'onFocus'>;
 
-/** Handlers for a link that start loading its page as someone heads for it. */
-function useWarm(): (path: string) => WarmProps {
+/** Handlers for a link that start loading its page as someone heads for it. Home's links use them too. */
+export function useWarm(): (path: string) => WarmProps {
   const { store } = useSession();
   return (path) => {
     const warm = (): void => warmPage(path, store);
@@ -45,7 +44,7 @@ function useSectionCounts(): Record<string, number> {
   const tasks = useCollection(store.tasks);
   const kitchen = useKitchen();
   return {
-    '/': tasks.filter((task) => !task.done).length,
+    '/board': tasks.filter((task) => !task.done).length,
     '/lists': kitchen.listItems.filter((item) => !item.checked).length,
     '/library': kitchen.recipes.length,
   };
@@ -129,13 +128,13 @@ export function Sidebar(): JSX.Element {
       <Brand />
       <nav aria-label={t('nav.main')} className={s.sideNav}>
         <ul className={s.nav}>
-          {SECTIONS.filter(isPinnable).map((section) => (
+          {SECTIONS.filter((section) => section.place !== 'foot').map((section) => (
             <SidebarSection key={section.id} section={section} here={here} counts={counts} />
           ))}
         </ul>
-        {/* Sections never pinned (Family) sit at the foot, above the theme. */}
+        {/* Family and Settings sit at the foot, above the theme. */}
         <ul className={cx(s.nav, s.navFoot)}>
-          {SECTIONS.filter((section) => !isPinnable(section)).map((section) => (
+          {SECTIONS.filter((section) => section.place === 'foot').map((section) => (
             <SidebarSection key={section.id} section={section} here={here} counts={counts} />
           ))}
         </ul>
@@ -145,138 +144,29 @@ export function Sidebar(): JSX.Element {
   );
 }
 
-/** The sections in this person's bar on this device. */
-function usePins(): [SectionId[], (pins: SectionId[]) => void] {
-  const { store } = useSession();
-  const [pins, setPins] = useState(() => resolvePins(readPreference(store.familyId, PINS_PREFERENCE)));
-  const save = (next: SectionId[]): void => {
-    setPins(next);
-    writePreference(store.familyId, PINS_PREFERENCE, next);
-  };
-  return [pins, save];
-}
-
-/** Every section as a tile; Edit bar turns the tiles into pin toggles. */
-function MoreSheet({ open, onClose, pins, onPins }: { open: boolean; onClose: () => void; pins: SectionId[]; onPins: (pins: SectionId[]) => void }): JSX.Element {
-  const { t } = useTranslation();
-  const warm = useWarm();
-  const [editing, setEditing] = useState(false);
-  const [refused, setRefused] = useState<PinRefusal | undefined>(undefined);
-
-  const close = (): void => {
-    setEditing(false);
-    setRefused(undefined);
-    onClose();
-  };
-  const toggle = (id: SectionId): void => {
-    const result = togglePin(pins, id);
-    onPins(result.pins);
-    setRefused(result.refused);
-  };
-
-  let status = '';
-  if (editing) status = refused === undefined ? t('nav.pinnedCount', { pinned: pins.length, max: MAX_PINS }) : t(`nav.${refused}`);
-
-  return (
-    <Sheet open={open} onClose={close} title={t('nav.more')}>
-      <div className={s.moreHead}>
-        <p className={s.moreStatus} aria-live="polite">
-          {status}
-        </p>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            setEditing(!editing);
-            setRefused(undefined);
-          }}
-        >
-          {editing ? t('nav.done') : t('nav.editBar')}
-        </Button>
-      </div>
-      <ul className={s.moreGrid}>
-        {SECTIONS.map((section) => {
-          const label = t(section.labelKey);
-          const pinned = pins.includes(section.id);
-          const face = (
-            <>
-              <section.icon size={22} strokeWidth={2} aria-hidden />
-              <span>{label}</span>
-              {editing && pinned && <Pin size={14} strokeWidth={2} aria-hidden className={s.morePin} />}
-            </>
-          );
-          let tile: JSX.Element;
-          if (!editing) {
-            tile = (
-              <Link to={section.pages[0].path} className={s.moreTile} onClick={close} {...warm(section.pages[0].path)}>
-                {face}
-              </Link>
-            );
-          } else if (!isPinnable(section)) {
-            tile = (
-              <button type="button" className={cx(s.moreTile, s.moreTileFixed)} disabled aria-label={t('nav.notPinnable', { section: label })}>
-                {face}
-              </button>
-            );
-          } else {
-            tile = (
-              <button type="button" className={cx(s.moreTile, pinned && s.moreTileOn)} aria-pressed={pinned} onClick={() => toggle(section.id)}>
-                {face}
-              </button>
-            );
-          }
-          return <li key={section.id}>{tile}</li>;
-        })}
-      </ul>
-    </Sheet>
-  );
-}
-
+/** The phone's bar: Home, then this person's pinned pages in list order. Home's Everything edits the pins. */
 export function TabBar(): JSX.Element {
   const { t } = useTranslation();
   const { pathname } = useLocation();
-  const here = locate(pathname);
   const warm = useWarm();
-  const [pins, setPins] = usePins();
-  const [moreOpen, setMoreOpen] = useState(false);
-  // In a section that isn't pinned, More stands in for it.
-  const moreCurrent = here !== undefined && !pins.includes(here.section.id);
+  const [pins] = usePins();
+  const lit = litTab(pins, pathname);
+  const tabs = [HOME_PATH, ...pins].map((path) => pageAt(path)).filter((page): page is SectionPage => page !== undefined);
 
   return (
-    <>
-      <nav className={s.tabbar} aria-label={t('nav.main')}>
-        {SECTIONS.filter((section) => pins.includes(section.id)).map((section) => {
-          const active = here?.section === section;
-          return (
-            <Link
-              key={section.id}
-              to={section.pages[0].path}
-              className={cx(s.tab, active && s.tabActive)}
-              aria-current={active ? 'true' : undefined}
-              {...warm(section.pages[0].path)}
-            >
-              <span className={s.tabIcon}>
-                <section.icon size={22} strokeWidth={2} aria-hidden />
-              </span>
-              <span className={s.tabLabel}>{t(section.labelKey)}</span>
-            </Link>
-          );
-        })}
-        <button
-          type="button"
-          className={cx(s.tab, s.tabButton, moreCurrent && s.tabActive)}
-          aria-haspopup="dialog"
-          aria-expanded={moreOpen}
-          aria-current={moreCurrent ? 'true' : undefined}
-          onClick={() => setMoreOpen(true)}
-        >
-          <span className={s.tabIcon}>
-            <Ellipsis size={22} strokeWidth={2} aria-hidden />
-          </span>
-          <span className={s.tabLabel}>{t('nav.more')}</span>
-        </button>
-      </nav>
-      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} pins={pins} onPins={setPins} />
-    </>
+    <nav className={s.tabbar} aria-label={t('nav.main')}>
+      {tabs.map((page) => {
+        const active = page.path === lit;
+        return (
+          <Link key={page.path} to={page.path} className={cx(s.tab, active && s.tabActive)} aria-current={active ? 'true' : undefined} {...warm(page.path)}>
+            <span className={s.tabIcon}>
+              <page.icon size={22} strokeWidth={2} aria-hidden />
+            </span>
+            <span className={s.tabLabel}>{t(page.labelKey)}</span>
+          </Link>
+        );
+      })}
+    </nav>
   );
 }
 

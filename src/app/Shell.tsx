@@ -4,11 +4,14 @@ import { cx } from '../components/ui';
 import { TimerHost } from '../features/larder/timers/TimerHost';
 import { AppRoutes } from './AppRoutes';
 import { PagePills, Sidebar, TabBar } from './Nav';
+import { useRememberPage } from './navPrefs';
 import s from './Shell.module.css';
 
 /** The frame around every screen: sidebar or tab bar, the page, and cook-mode timers. */
 export function Shell(): JSX.Element {
   const { pathname } = useLocation();
+  // Home lists the pages visited last.
+  useRememberPage(pathname);
   const cooking = /^\/recipe\/[^/]+\/cook/.test(pathname);
   // Recipe pages have their own sticky actions, so the tab bar steps aside.
   const noTabBar = cooking || pathname.startsWith('/recipe/');

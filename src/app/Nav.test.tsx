@@ -6,11 +6,12 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SessionContext } from '../auth/session';
 import type { Session } from '../auth/session';
 import { ThemeProvider } from '../components/theme/theme';
-import { createLocalStore } from '../data/local/localStore';
+import { createLocalStore, writePreference } from '../data/local/localStore';
 import type { Member } from '../domain/types';
 import { KitchenProvider } from '../features/larder/KitchenContext';
 import { LocaleProvider, i18n } from '../i18n';
 import { PagePills, Sidebar, TabBar } from './Nav';
+import { PAGE_PINS_PREFERENCE, PINS_PREFERENCE } from './sections';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -63,38 +64,23 @@ function link(host: HTMLElement, label: string): HTMLAnchorElement | undefined {
   return [...host.querySelectorAll('a')].find((a) => a.textContent?.trim().startsWith(label));
 }
 
-async function click(element: Element | null | undefined): Promise<void> {
-  if (element === null || element === undefined) throw new Error('nothing to click');
-  await act(async () => {
-    (element as HTMLElement).click();
-  });
-}
-
 function bar(host: HTMLElement): HTMLElement {
   return host.querySelector(`nav[aria-label="${i18n.t('nav.main')}"]`) as HTMLElement;
 }
 
-function moreButton(host: HTMLElement): HTMLButtonElement {
-  return [...bar(host).querySelectorAll('button')].find((b) => b.textContent === i18n.t('nav.more')) as HTMLButtonElement;
+/** The bar's tabs, by their visible label. */
+function tabs(host: HTMLElement): (string | null)[] {
+  return [...bar(host).querySelectorAll('a')].map((a) => a.textContent);
 }
 
-/** The sheet's button whose text or label starts with `label`. */
-function sheetButton(label: string): HTMLButtonElement | undefined {
-  return [...document.querySelectorAll('dialog button')].find((b) =>
-    (b.getAttribute('aria-label') ?? b.textContent ?? '').trim().startsWith(label),
-  ) as HTMLButtonElement | undefined;
+/** The label of the tab marked current. */
+function lit(host: HTMLElement): string | null | undefined {
+  return [...bar(host).querySelectorAll('a')].find((a) => a.getAttribute('aria-current') === 'true')?.textContent;
 }
 
 beforeAll(() => {
   window.matchMedia ??= (query: string) =>
     ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList;
-  // jsdom has no modal dialogs; the Sheet opens and closes its <dialog> with these.
-  HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) {
-    this.setAttribute('open', '');
-  };
-  HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) {
-    this.removeAttribute('open');
-  };
 });
 
 afterEach(() => {
@@ -107,7 +93,7 @@ afterEach(() => {
 describe('the sidebar', () => {
   it("lists every section, and the current section's pages", async () => {
     const host = await render(<Sidebar />, '/profile');
-    for (const key of ['nav.board', 'nav.lists', 'nav.larder', 'nav.library', 'nav.search', 'nav.diet', 'nav.activities', 'nav.family'] as const) {
+    for (const key of ['nav.homePage', 'nav.board', 'nav.lists', 'nav.larder', 'nav.library', 'nav.search', 'nav.diet', 'nav.activities', 'nav.addresses', 'nav.family', 'nav.settings'] as const) {
       expect(link(host, i18n.t(key)), key).toBeDefined();
     }
     expect(link(host, i18n.t('nav.diet'))?.getAttribute('aria-current')).toBe('page');
@@ -115,11 +101,25 @@ describe('the sidebar', () => {
     expect(link(host, i18n.t('nav.larder'))?.getAttribute('aria-current')).toBeNull();
   });
 
-  it("folds sections you're not in", async () => {
+  it('puts Home first, and Family and Settings at the foot', async () => {
+    const host = await render(<Sidebar />, '/lists');
+    const [main, foot] = [...host.querySelectorAll('nav > ul')];
+    expect(main?.querySelector('a')?.textContent).toBe(i18n.t('nav.homePage'));
+    expect(main?.querySelector('a')?.getAttribute('href')).toBe('/');
+    expect([...(foot?.querySelectorAll('a') ?? [])].map((a) => a.textContent)).toEqual([i18n.t('nav.family'), i18n.t('nav.settings')]);
+  });
+
+  it('lights Home on /', async () => {
     const host = await render(<Sidebar />, '/');
+    expect(link(host, i18n.t('nav.homePage'))?.getAttribute('aria-current')).toBe('page');
+  });
+
+  it("folds sections you're not in", async () => {
+    const host = await render(<Sidebar />, '/board');
     // The board has two pages, so it opens like the Larder: its header (not the page), then Board and History.
     const board = [...host.querySelectorAll('a')].filter((a) => a.textContent?.trim().startsWith(i18n.t('nav.board')));
     expect(board.map((a) => a.getAttribute('aria-current'))).toEqual([null, 'page']);
+    expect(board.map((a) => a.getAttribute('href'))).toEqual(['/board', '/board']);
     expect(link(host, i18n.t('nav.history'))?.getAttribute('href')).toBe('/history');
     expect(link(host, i18n.t('nav.history'))?.getAttribute('aria-current')).toBeNull();
     expect(link(host, i18n.t('nav.larder'))?.getAttribute('href')).toBe('/library');
@@ -135,83 +135,54 @@ describe('the sidebar', () => {
     const inLarder = await render(<Sidebar />, '/library');
     expect(inLarder.textContent).toContain(i18n.t('nav.editDiet'));
     unmount?.();
-    const onBoard = await render(<Sidebar />, '/');
+    const onBoard = await render(<Sidebar />, '/board');
     expect(onBoard.textContent).not.toContain(i18n.t('nav.editDiet'));
   });
 });
 
 describe('the tab bar', () => {
-  it('shows the pinned sections and More, and lights the current section', async () => {
-    const host = await render(<TabBar />, '/recipe/abc');
-    const labels = [...bar(host).querySelectorAll('a')].map((a) => a.textContent);
-    expect(labels).toEqual([i18n.t('nav.board'), i18n.t('nav.lists'), i18n.t('nav.larder'), i18n.t('nav.activities')]);
-    expect(link(bar(host), i18n.t('nav.larder'))?.getAttribute('aria-current')).toBe('true');
-    expect(moreButton(host).getAttribute('aria-haspopup')).toBe('dialog');
-    expect(moreButton(host).getAttribute('aria-current')).toBeNull();
-  });
-
-  it("lights More in a section that isn't pinned", async () => {
-    const host = await render(<TabBar />, '/family');
-    expect(moreButton(host).getAttribute('aria-current')).toBe('true');
-  });
-
-  it('opens More, and a tile goes to its section and closes the sheet', async () => {
+  it('shows Home and the default pins, with no More', async () => {
     const host = await render(<TabBar />, '/');
-    await click(moreButton(host));
-    const dialog = document.querySelector('dialog');
-    expect(dialog?.hasAttribute('open')).toBe(true);
-    await click(link(dialog as HTMLElement, i18n.t('nav.family')));
-    expect(host.querySelector('[data-testid="where"]')?.textContent).toBe('/family');
-    expect(document.querySelector('dialog')?.hasAttribute('open')).toBe(false);
+    expect(tabs(host)).toEqual([i18n.t('nav.homePage'), i18n.t('nav.board'), i18n.t('nav.lists'), i18n.t('nav.library'), i18n.t('nav.shows')]);
+    expect(bar(host).querySelector('button')).toBeNull();
+    expect(lit(host)).toBe(i18n.t('nav.homePage'));
+    expect(link(bar(host), i18n.t('nav.board'))?.getAttribute('href')).toBe('/board');
   });
 
-  it('unpins from Edit bar, and keeps the choice', async () => {
-    let host = await render(<TabBar />, '/');
-    await click(moreButton(host));
-    await click(sheetButton(i18n.t('nav.editBar')));
-    const lists = sheetButton(i18n.t('nav.lists'));
-    expect(lists?.getAttribute('aria-pressed')).toBe('true');
-    await click(lists);
-    expect(link(bar(host), i18n.t('nav.lists'))).toBeUndefined();
-    expect(document.querySelector('dialog')?.textContent).toContain(i18n.t('nav.pinnedCount', { pinned: 3, max: 4 }));
-
+  it('lights the pinned page, or a pinned page of its section', async () => {
+    let host = await render(<TabBar />, '/recipe/abc');
+    expect(lit(host)).toBe(i18n.t('nav.library'));
     unmount?.();
-    host = await render(<TabBar />, '/');
-    expect(link(bar(host), i18n.t('nav.lists'))).toBeUndefined();
-    expect(link(bar(host), i18n.t('nav.board'))).toBeDefined();
+    host = await render(<TabBar />, '/search');
+    expect(lit(host)).toBe(i18n.t('nav.library'));
+    unmount?.();
+    host = await render(<TabBar />, '/history');
+    expect(lit(host)).toBe(i18n.t('nav.board'));
   });
 
-  it('pins a section back from Edit bar', async () => {
-    const host = await render(<TabBar />, '/');
-    await click(moreButton(host));
-    await click(sheetButton(i18n.t('nav.editBar')));
-    await click(sheetButton(i18n.t('nav.lists')));
-    expect(link(bar(host), i18n.t('nav.lists'))).toBeUndefined();
-    await click(sheetButton(i18n.t('nav.lists')));
-    expect(link(bar(host), i18n.t('nav.lists'))).toBeDefined();
-    expect(sheetButton(i18n.t('nav.lists'))?.getAttribute('aria-pressed')).toBe('true');
-    expect(document.querySelector('dialog')?.textContent).toContain(i18n.t('nav.pinnedCount', { pinned: 4, max: 4 }));
+  it('lights Home on a page with nothing of its section in the bar', async () => {
+    const host = await render(<TabBar />, '/addresses');
+    expect(lit(host)).toBe(i18n.t('nav.homePage'));
   });
 
-  it('refuses to unpin the last section, and says so', async () => {
-    const host = await render(<TabBar />, '/');
-    await click(moreButton(host));
-    await click(sheetButton(i18n.t('nav.editBar')));
-    await click(sheetButton(i18n.t('nav.lists')));
-    await click(sheetButton(i18n.t('nav.larder')));
-    await click(sheetButton(i18n.t('nav.activities')));
-    await click(sheetButton(i18n.t('nav.board')));
-    expect(link(bar(host), i18n.t('nav.board'))).toBeDefined();
-    expect(document.querySelector('dialog')?.textContent).toContain(i18n.t('nav.keepOne'));
+  it('shows the pages saved for this device, in list order', async () => {
+    writePreference('f-test', PAGE_PINS_PREFERENCE, ['/addresses', '/lists']);
+    const host = await render(<TabBar />, '/addresses');
+    expect(tabs(host)).toEqual([i18n.t('nav.homePage'), i18n.t('nav.lists'), i18n.t('nav.addresses')]);
+    expect(lit(host)).toBe(i18n.t('nav.addresses'));
   });
 
-  it("doesn't let Family be pinned", async () => {
+  it('keeps the sections a device pinned before pages could be', async () => {
+    writePreference('f-test', PINS_PREFERENCE, ['board', 'larder']);
     const host = await render(<TabBar />, '/');
-    await click(moreButton(host));
-    await click(sheetButton(i18n.t('nav.editBar')));
-    const family = sheetButton(i18n.t('nav.family'));
-    expect(family?.disabled).toBe(true);
-    expect(family?.getAttribute('aria-label')).toBe(i18n.t('nav.notPinnable', { section: i18n.t('nav.family') }));
+    expect(tabs(host)).toEqual([i18n.t('nav.homePage'), i18n.t('nav.board'), i18n.t('nav.library')]);
+  });
+
+  it('is just Home when everything is unpinned', async () => {
+    writePreference('f-test', PAGE_PINS_PREFERENCE, []);
+    const host = await render(<TabBar />, '/board');
+    expect(tabs(host)).toEqual([i18n.t('nav.homePage')]);
+    expect(lit(host)).toBe(i18n.t('nav.homePage'));
   });
 });
 
@@ -227,13 +198,6 @@ describe('the page pills', () => {
     expect(link(pills as HTMLElement, i18n.t('nav.search'))?.getAttribute('aria-current')).toBe('page');
   });
 
-  it("show Family's pages, Addresses among them", async () => {
-    const host = await render(<PagePills />, '/addresses');
-    const pills = host.querySelector(`nav[aria-label="${i18n.t('nav.sectionPages', { section: i18n.t('nav.family') })}"]`);
-    expect([...(pills?.querySelectorAll('a') ?? [])].map((a) => a.textContent)).toEqual([i18n.t('nav.settings'), i18n.t('nav.addresses')]);
-    expect(link(pills as HTMLElement, i18n.t('nav.addresses'))?.getAttribute('aria-current')).toBe('page');
-  });
-
   it("lists the board's pages, with History lit on /history", async () => {
     const host = await render(<PagePills />, '/history');
     const pills = host.querySelector(`nav[aria-label="${i18n.t('nav.sectionPages', { section: i18n.t('nav.board') })}"]`);
@@ -242,7 +206,10 @@ describe('the page pills', () => {
   });
 
   it('stay away from sections with one page', async () => {
-    const host = await render(<PagePills />, '/lists');
+    let host = await render(<PagePills />, '/lists');
+    expect(host.querySelector('nav')).toBeNull();
+    unmount?.();
+    host = await render(<PagePills />, '/addresses');
     expect(host.querySelector('nav')).toBeNull();
   });
 });
@@ -269,13 +236,10 @@ describe('warming a page', () => {
     expect(warmed.at(-1)).toBe('/library');
   });
 
-  it('starts on a press in the tab bar, and on a tile under More', async () => {
+  it('starts on a press in the tab bar', async () => {
     const host = await render(<TabBar />, '/');
-    await fire(link(bar(host), i18n.t('nav.activities')), new PointerEvent('pointerdown', { bubbles: true }));
+    await fire(link(bar(host), i18n.t('nav.shows')), new PointerEvent('pointerdown', { bubbles: true }));
     expect(warmed).toEqual(['/shows']);
-    await click(moreButton(host));
-    await fire(link(document.querySelector('dialog') as HTMLElement, i18n.t('nav.family')), new PointerEvent('pointerover', { bubbles: true }));
-    expect(warmed).toEqual(['/shows', '/family']);
   });
 
   it('does not start on its own', async () => {

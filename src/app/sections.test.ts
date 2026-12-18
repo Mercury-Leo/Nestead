@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import en from '../i18n/locales/en.json';
 import he from '../i18n/locales/he.json';
-import { DEFAULT_PINS, MAX_PINS, SECTIONS, locate, resolvePins, togglePin } from './sections';
+import { DEFAULT_PINS, MAX_PINS, SECTIONS, homeGroups, litTab, locate, pageAt, recentPages, rememberPage, resolvePins, togglePin } from './sections';
 
 /** "section/page path" for a pathname, or undefined: short to compare. */
 function where(pathname: string): string | undefined {
@@ -12,8 +12,9 @@ function where(pathname: string): string | undefined {
 }
 
 describe('locate', () => {
-  it('lights the board on / only', () => {
-    expect(where('/')).toBe('board/');
+  it('lights Home on / only, and the board on /board', () => {
+    expect(where('/')).toBe('home/');
+    expect(where('/board')).toBe('board/board');
     expect(where('/history')).toBe('board/history');
     expect(where('/board-thing')).toBeUndefined();
   });
@@ -29,10 +30,12 @@ describe('locate', () => {
     expect(where('/profile')).toBe('larder/profile');
   });
 
-  it('finds Lists, Shows and Family', () => {
+  it('finds Lists, Shows, Addresses, Family and Settings', () => {
     expect(where('/lists')).toBe('lists/lists');
     expect(where('/shows')).toBe('activities/shows');
+    expect(where('/addresses')).toBe('addresses/addresses');
     expect(where('/family')).toBe('family/family');
+    expect(where('/settings')).toBe('settings/settings');
   });
 
   it('matches whole path segments, not prefixes of words', () => {
@@ -66,55 +69,126 @@ describe('the section list', () => {
     }
   });
 
-  it('never pins Family', () => {
-    expect(SECTIONS.find((section) => section.id === 'family')?.pinnable).toBe(false);
+  it('runs Home, the board, Lists, the Larder, Activities, Addresses, then Family and Settings at the foot', () => {
+    expect(SECTIONS.map((section) => section.id)).toEqual(['home', 'board', 'lists', 'larder', 'activities', 'addresses', 'family', 'settings']);
+    expect(SECTIONS.filter((section) => section.place === 'foot').map((section) => section.id)).toEqual(['family', 'settings']);
+  });
+
+  it('finds a page by its exact path', () => {
+    expect(pageAt('/search')?.labelKey).toBe('nav.search');
+    expect(pageAt('/recipe')).toBeUndefined();
   });
 });
 
 describe('resolvePins', () => {
-  it('starts from the first pinnable sections', () => {
-    expect(DEFAULT_PINS).toEqual(['board', 'lists', 'larder', 'activities']);
-  });
-
-  it('puts Activities after the Larder and before Family', () => {
-    expect(SECTIONS.map((section) => section.id)).toEqual(['board', 'lists', 'larder', 'activities', 'family']);
-  });
-
-  it('falls back to the defaults for nothing, junk or an empty list', () => {
+  it('starts from Board, Lists, Library and Shows', () => {
+    expect(DEFAULT_PINS).toEqual(['/board', '/lists', '/library', '/shows']);
     expect(resolvePins(undefined)).toEqual(DEFAULT_PINS);
+  });
+
+  it('keeps saved pins in list order, without unknown paths, repeats or Home', () => {
+    expect(resolvePins(['/addresses', '/board', '/nope', '/board', '/', 3])).toEqual(['/board', '/addresses']);
+  });
+
+  it('keeps an empty saved list empty: the bar is just Home', () => {
+    expect(resolvePins([])).toEqual([]);
+  });
+
+  it('keeps at most four', () => {
+    expect(resolvePins(['/board', '/history', '/lists', '/library', '/search', '/shows'])).toEqual(['/board', '/history', '/lists', '/library']);
+    expect(MAX_PINS).toBe(4);
+  });
+
+  it('turns the sections a device pinned before into their first pages', () => {
+    expect(resolvePins(undefined, ['larder', 'board'])).toEqual(['/board', '/library']);
+    expect(resolvePins(undefined, ['activities', 'lists', 'nope'])).toEqual(['/lists', '/shows']);
+  });
+
+  it('prefers saved pins to the old sections', () => {
+    expect(resolvePins(['/addresses'], ['board'])).toEqual(['/addresses']);
+  });
+
+  it('falls back to the defaults for junk, or old sections it no longer knows', () => {
     expect(resolvePins('board')).toEqual(DEFAULT_PINS);
-    expect(resolvePins([])).toEqual(DEFAULT_PINS);
-    expect(resolvePins(['nope', 'family'])).toEqual(DEFAULT_PINS);
-  });
-
-  it('drops unknown, duplicate and unpinnable ids', () => {
-    expect(resolvePins(['family', 'nope', 'lists', 'lists', 3])).toEqual(['lists']);
-  });
-
-  it('keeps the list order, not the order they were pinned in', () => {
-    expect(resolvePins(['larder', 'board'])).toEqual(['board', 'larder']);
-  });
-
-  it('keeps at most the maximum', () => {
-    expect(resolvePins(['board', 'lists', 'larder'], 2)).toEqual(['board', 'lists']);
-    expect(resolvePins(SECTIONS.map((section) => section.id)).length).toBeLessThanOrEqual(MAX_PINS);
+    expect(resolvePins(undefined, [])).toEqual(DEFAULT_PINS);
+    expect(resolvePins(undefined, ['nope'])).toEqual(DEFAULT_PINS);
+    expect(resolvePins({ pins: ['/board'] }, 'board')).toEqual(DEFAULT_PINS);
   });
 });
 
 describe('togglePin', () => {
-  it('unpins a pinned section', () => {
-    expect(togglePin(['board', 'lists', 'larder'], 'lists')).toEqual({ pins: ['board', 'larder'] });
+  it('unpins a pinned page, the last one too', () => {
+    expect(togglePin(['/board', '/lists'], '/lists')).toEqual({ pins: ['/board'] });
+    expect(togglePin(['/board'], '/board')).toEqual({ pins: [] });
   });
 
-  it('pins an unpinned section in list order', () => {
-    expect(togglePin(['larder'], 'board')).toEqual({ pins: ['board', 'larder'] });
+  it('pins a page in list order', () => {
+    expect(togglePin(['/lists'], '/addresses')).toEqual({ pins: ['/lists', '/addresses'] });
+    expect(togglePin(['/addresses'], '/board')).toEqual({ pins: ['/board', '/addresses'] });
   });
 
-  it('refuses to unpin the last one', () => {
-    expect(togglePin(['board'], 'board')).toEqual({ pins: ['board'], refused: 'keepOne' });
+  it('refuses a fifth pin, without swapping one out', () => {
+    const full = ['/board', '/lists', '/library', '/shows'];
+    expect(togglePin(full, '/addresses')).toEqual({ pins: full, refused: 'barFull' });
   });
 
-  it('refuses a pin past the maximum, without swapping one out', () => {
-    expect(togglePin(['board', 'lists'], 'larder', 2)).toEqual({ pins: ['board', 'lists'], refused: 'barFull' });
+  it('never pins Home', () => {
+    expect(togglePin(['/board'], '/')).toEqual({ pins: ['/board'] });
+  });
+});
+
+describe('litTab', () => {
+  const pins = ['/board', '/lists', '/library', '/shows'];
+
+  it('lights the page when it is pinned', () => {
+    expect(litTab(pins, '/lists')).toBe('/lists');
+    expect(litTab(pins, '/recipe/abc')).toBe('/library');
+  });
+
+  it("lights a pinned page of the same section when this one isn't pinned", () => {
+    expect(litTab(pins, '/search')).toBe('/library');
+    expect(litTab(pins, '/history')).toBe('/board');
+    expect(litTab(['/search', '/profile'], '/library')).toBe('/search');
+  });
+
+  it('lights Home on Home, and on a page with nothing of its section pinned', () => {
+    expect(litTab(pins, '/')).toBe('/');
+    expect(litTab(pins, '/addresses')).toBe('/');
+    expect(litTab([], '/board')).toBe('/');
+    expect(litTab(pins, '/nope')).toBe('/');
+  });
+});
+
+describe('recent pages', () => {
+  it('puts the page visited first, without repeats', () => {
+    expect(rememberPage(['/lists', '/board'], '/board')).toEqual(['/board', '/lists']);
+  });
+
+  it('keeps three', () => {
+    expect(rememberPage(['/lists', '/board', '/shows'], '/addresses')).toEqual(['/addresses', '/lists', '/board']);
+  });
+
+  it('records a recipe as Library, and never Home or an unknown path', () => {
+    expect(rememberPage([], '/recipe/abc/cook')).toEqual(['/library']);
+    expect(rememberPage(['/lists'], '/')).toEqual(['/lists']);
+    expect(rememberPage(['/lists'], '/nope')).toEqual(['/lists']);
+  });
+
+  it('reads junk as nothing, and drops paths it no longer knows', () => {
+    expect(recentPages('x')).toEqual([]);
+    expect(recentPages(['/old', '/', '/lists', '/lists', 7])).toEqual(['/lists']);
+  });
+});
+
+describe('homeGroups', () => {
+  it('groups every page but Home by section, untitled where the one page says the same', () => {
+    const groups = homeGroups().map((group) => [group.titleKey ?? null, group.pages.map((page) => page.path)]);
+    expect(groups).toEqual([
+      ['nav.board', ['/board', '/history']],
+      [null, ['/lists']],
+      ['nav.larder', ['/library', '/search', '/profile']],
+      ['nav.activities', ['/shows']],
+      [null, ['/addresses', '/family', '/settings']],
+    ]);
   });
 });
