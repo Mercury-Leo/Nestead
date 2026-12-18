@@ -1,5 +1,5 @@
 # Nestead
-Shared family app: a kanban board, Larder, the kitchen (recipes, search, diet, shopping list, cook mode), and Activities (Shows: the family's movies and series). React 18, TypeScript strict, Vite 5, Vitest 2 + jsdom, react-router 6, i18next; Supabase or a localStorage demo backend.
+Shared family app: Home (what needs doing, every page), a kanban board, Larder, the kitchen (recipes, search, diet, shopping list, cook mode), and Activities (Shows: the family's movies and series). React 18, TypeScript strict, Vite 5, Vitest 2 + jsdom, react-router 6, i18next; Supabase or a localStorage demo backend.
 
 ## Commands
 - `npm run dev`: Vite, plus `/api/import`, `/api/search`, `/api/shows`, `/api/places` and `/api/ai` from `server/`; `vite preview` mounts them too (`vite.config.ts`). Search needs `TAVILY_API_KEY` in `.env.local`; Shows needs `OMDB_API_KEY`; AI needs `OPENROUTER_API_KEY`, `OPENROUTER_FREE_MODELS` and `AI_KEY_SECRET` there (`.env.example`). Places needs no key.
@@ -27,7 +27,7 @@ Shared family app: a kanban board, Larder, the kitchen (recipes, search, diet, s
 ## Where things live
 | Folder | What | Guide |
 | --- | --- | --- |
-| `src/app/` | Shell, sections (sidebar, tab bar with More, page pills), routes, reloading onto a new deploy, the service worker | [README](src/app/README.md) |
+| `src/app/` | Shell, sections (sidebar, the phone's bar of Home and pinned pages, page pills), routes, reloading onto a new deploy, the service worker | [README](src/app/README.md) |
 | `src/auth/` | Demo session and `AccountSession` (any backend), sign-in, invite links | [README](src/auth/README.md) |
 | `src/data/` | `DataStore` and `Account` interfaces, contract, cache, local and Supabase backends | [README](src/data/README.md) |
 | `src/domain/` | Types, ordering, pure kitchen logic, Shows filtering and the refresh patch | [README](src/domain/README.md) |
@@ -35,7 +35,10 @@ Shared family app: a kanban board, Larder, the kitchen (recipes, search, diet, s
 | `src/i18n/` | i18next, locale provider, formatting, locale files | [README](src/i18n/README.md) |
 | `src/features/board/` | Kanban board, drag and drop, the tick, repeating chores, History | [README](src/features/board/README.md) |
 | `src/features/lists/` | Shopping list and its sections | [README](src/features/lists/README.md) |
-| `src/features/family/` | Family page: invites, members, the AI assistant card, theme, language; `addresses/`, the address book | [README](src/features/family/README.md) |
+| `src/features/home/` | Home, the first screen: what needs doing, recent pages, every page, Edit bar | [README](src/features/home/README.md) |
+| `src/features/family/` | Family page: invites, members | [README](src/features/family/README.md) |
+| `src/features/settings/` | Settings: theme, language, the AI assistant card, Sign out | [README](src/features/settings/README.md) |
+| `src/features/addresses/` | The address book | [README](src/features/addresses/README.md) |
 | `src/features/larder/` | Kitchen: a folder per screen, `recipe/` shared UI, `seed/`, `timers/` | [README](src/features/larder/README.md) |
 | `src/features/activities/` | Activities: `shows/`, the family's movies and series (cards, add sheet, `/api/shows` client, writes) | [README](src/features/activities/README.md) |
 | `src/ai/` | Browser client for `/api/ai` | [README](src/ai/README.md) |

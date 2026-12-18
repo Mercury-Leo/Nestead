@@ -29,8 +29,8 @@ const DATA = option('data', undefined);
 const SIZE = option('size', 'typical');
 const OUT = option('out', undefined);
 const AFTER = option('after', undefined);
-/** The page opened, as a link from outside the app would: "/" is the board. */
-const PATH = option('path', '/');
+/** The page opened, as a link from outside the app would: "/board" is the board ("/" is Home). */
+const PATH = option('path', '/board');
 
 // Before any of the page's own scripts: paint, LCP, layout shift, long tasks,
 // and the frame after the "usable" selector first matches (a message posted

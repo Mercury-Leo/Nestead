@@ -1,7 +1,7 @@
 # Home hub and pinned pages: design
 
 - **Date:** 2026-12-18
-- **Status:** Design approved in chat (2026-12-18). Nothing here is implemented yet.
+- **Status:** Design approved in chat (2026-12-18). Implemented on `nav/home-hub` from `docs/superpowers/plans/2026-12-18-home-hub-nav.md`; not merged.
 - **Branch:** `nav/home-hub`, in the worktree `../.worktrees/home-hub`.
 - **Mockups:** the "Chosen: Home + pinned pages" page of the design canvas *Nestead navigation: five options* (claude.ai artifact `T8c6ZpVs5nwDEfK4nsZLQp`). Its first page has the five options this was chosen from.
 - **Scope:** A Home page that opens first and lists every page. A phone bar of Home plus pinned *pages*, not sections. Settings and Addresses split out of Family into sections of their own. Out of scope: searching across the family's things (option 3, "Find anything"), a per-person start page, and Home cards beyond the two below.

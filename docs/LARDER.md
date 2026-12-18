@@ -38,7 +38,7 @@ placeholder, stars, badges, step text).
   design had none. Dark mode has since come back as "Slate and clay": the same
   token names redefined under `:root[data-theme='dark']` in
   `styles/tokens.css`, following the system setting unless someone picks
-  Light or Dark (sidebar, or the Family page on a phone). Cook mode keeps its
+  Light or Dark (sidebar, or the Settings page on a phone). Cook mode keeps its
   own dark tokens in both themes.
 - **Essentials only.** Added `react-router-dom`, `lucide-react` and the two
   font packages, plus `@types/node` as a dev dependency for the dev-server

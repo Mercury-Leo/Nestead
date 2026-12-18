@@ -34,12 +34,12 @@ const result = { dist: resolve(dist), size: SIZE, runs: RUNS };
 try {
   await installDemoData(cdp, server.origin, DATA, SIZE);
   await throttle(cdp, { network: false, cpu: true });
-  await cdp.navigate(`${server.origin}/`);
-  await go('/', `document.querySelector('.card') !== null`);
+  await cdp.navigate(`${server.origin}/board`);
+  await go('/board', `document.querySelector('.card') !== null`);
 
   // Opening screens: the library (every recipe card, diet checks) and a recipe.
   const firstVisit = { library: await go('/library', `document.querySelectorAll('a[href^="/recipe/"]').length > 0`) };
-  await go('/', `document.querySelector('.card') !== null`);
+  await go('/board', `document.querySelector('.card') !== null`);
   const open = { library: [], recipe: [], lists: [] };
   for (let run = 0; run <= RUNS; run += 1) {
     const library = await go('/library', `document.querySelectorAll('a[href^="/recipe/"]').length > 0`);
@@ -47,7 +47,7 @@ try {
     // The library's cards are gone and the recipe's heading is up (its only recipe link is to cook mode).
     const recipe = await go(href, `document.querySelectorAll('a[href^="/recipe/"]:not([href$="/cook"])').length === 0 && document.querySelector('h1') !== null`);
     const lists = await go('/lists', `document.querySelectorAll('label input[type="checkbox"]').length > 5`);
-    await go('/', `document.querySelector('.card') !== null`);
+    await go('/board', `document.querySelector('.card') !== null`);
     if (run > 0) {
       open.library.push(library);
       open.recipe.push(recipe);
@@ -92,7 +92,7 @@ try {
   result.typing = spread(keys);
 
   // Dragging a task down its column, past three cards.
-  await go('/', `document.querySelector('.card') !== null`);
+  await go('/board', `document.querySelector('.card') !== null`);
   const drags = [];
   for (let run = 0; run <= RUNS; run += 1) {
     // Both positions read after one scroll, so neither is stale.
@@ -125,9 +125,9 @@ try {
   await throttle(cdp, { network: false, cpu: false });
   await cdp.send('Performance.enable');
   await cdp.send('HeapProfiler.enable');
-  await cdp.navigate(`${server.origin}/`);
-  await go('/', `document.querySelector('.card') !== null`);
-  const LAP = ['/lists', '/library', '/search', '/profile', '/family', '/', '/library', 'recipe', '/lists', '/search', '/', '/family', '/profile', '/library', '/lists', '/search', 'recipe', '/'];
+  await cdp.navigate(`${server.origin}/board`);
+  await go('/board', `document.querySelector('.card') !== null`);
+  const LAP = ['/lists', '/library', '/search', '/profile', '/family', '/board', '/library', 'recipe', '/lists', '/search', '/board', '/family', '/profile', '/library', '/lists', '/search', 'recipe', '/board'];
   const metrics = async () => {
     await cdp.send('HeapProfiler.collectGarbage');
     await sleep(300);

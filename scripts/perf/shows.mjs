@@ -57,16 +57,16 @@ const result = { dist: resolve(dist), size: SIZE, runs: RUNS };
 try {
   await installDemoData(cdp, server.origin, DATA, SIZE);
   await throttle(cdp, { network: false, cpu: true });
-  await cdp.navigate(`${server.origin}/`);
-  await go('/', BOARD);
+  await cdp.navigate(`${server.origin}/board`);
+  await go('/board', BOARD);
 
   // Opening the page: the first time loads its chunk.
   result.firstVisit = await go('/shows', CARDS);
-  await go('/', BOARD);
+  await go('/board', BOARD);
   const opens = [];
   for (let run = 0; run <= RUNS; run += 1) {
     const open = await go('/shows', CARDS);
-    await go('/', BOARD);
+    await go('/board', BOARD);
     if (run > 0) opens.push(open);
   }
   result.open = { ms: spread(opens.map((s) => s.ms)), longTasks: spread(opens.map((s) => s.longTasks)) };

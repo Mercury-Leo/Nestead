@@ -54,3 +54,4 @@ PERF_OUT=<scratch>/db.json npx vitest run --config scripts/perf/vitest.config.ts
 - Poster responses carry `Timing-Allow-Origin: *`: posters come from another origin, and without it the page sees no transfer size and `pageload.mjs` counts 0 bytes for them.
 - In Git Bash, an option starting with `/` (`--path /shows`) is rewritten into a Windows path. Prefix the command with `MSYS_NO_PATHCONV=1`.
 - One run of everything takes about 30 minutes, most of it `db.perf.ts`.
+- The board is at `/board` since Home took `/` (2026-12-18); the scripts open `/board`. Results in `../../docs/PERFORMANCE.md` from before that date opened `/`, which was the same page.

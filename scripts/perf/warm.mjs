@@ -66,7 +66,7 @@ async function until(expression, what) {
 
 /** One open of Shows from a freshly loaded board. */
 async function openOnce(gesture) {
-  await cdp.navigate(`${server.origin}/`);
+  await cdp.navigate(`${server.origin}/board`);
   await until(BOARD, 'the board');
   await sleep(1_000);
   const target = await box(LINK);

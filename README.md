@@ -5,8 +5,9 @@ tasks, and **Larder**, the family kitchen — recipes, a diet profile, a shoppin
 list and a cook mode with timers. Everyone in the family sees the same board,
 recipes and list.
 
-The board is the home page; the kitchen and the other sections sit beside it in the same sidebar (or
-tab bar on a phone). Underneath both is the core: a family-scoped data layer,
+Home opens first: what needs doing, the pages used last, and every page in the app. The board, the
+kitchen and the other sections sit beside it in the same sidebar (or, on a phone, a bar of Home and
+four pages each person picks). Underneath both is the core: a family-scoped data layer,
 the session, the domain types, one place that picks the backend, and the
 contract tests that any backend has to pass.
 
@@ -29,7 +30,7 @@ in place and can be reordered or removed once empty.
 
 Tick a task on its emoji to mark it done. Done tasks fold under their column
 as "Done (n)", are cleared a week later or with Clear, and stay in History
-(`/history`, beside the Board in the same section): every tick by day, who did
+(`/history`, beside the Board, `/board`, in the same section): every tick by day, who did
 it, and Restore to put a cleared task back on the board.
 
 Dragging uses pointer events, so it works with a finger as well as a mouse: a
@@ -87,6 +88,15 @@ OMDb's details are saved with each show, so the list never calls OMDb; adding a
 show and refreshing one do. That needs `OMDB_API_KEY` in `.env.local`, server-only
 like Tavily's; a free key allows 1,000 requests a day.
 
+### Home, Addresses, Family and Settings
+
+| Screen    | Route        | What it does                                                                 |
+| --------- | ------------ | ---------------------------------------------------------------------------- |
+| Home      | `/`          | Open tasks, due today and late; what's left to buy; this device's recent pages; every page, and Edit bar for the phone's bar |
+| Addresses | `/addresses` | The family's address book, with directions                                   |
+| Family    | `/family`    | The invite link, the join code and the members                               |
+| Settings  | `/settings`  | This device's theme and language, the family's AI assistant, Sign out        |
+
 ## Stack
 
 | Concern         | Choice                             |
@@ -124,7 +134,7 @@ else: timers, drag and drop, sheets and the import parser are hand-written.
 
 ```
 src/
-  app/                       Shell, sections and navigation (sidebar, tab bar, More), routes.
+  app/                       Shell, sections and navigation (sidebar, the phone's bar, page pills), routes.
   auth/                      SessionProvider / useSession, demo and Supabase
                              sessions, invite links; screens/ for sign-in.
   data/                      Collection/DataStore/Account, the row cache,
@@ -138,7 +148,10 @@ src/
   hooks/                     useMediaQuery, useIsNarrow, useDirection, useWakeLock, pointerDrag.
   i18n/                      i18next, the locale provider (lang and dir), formatting; locales/.
   features/board/            The kanban board: drag and drop, filter, the tick, repeating chores, History.
-  features/family/           The Family page: invite link, join code, members, theme, language.
+  features/home/             Home: what needs doing, recent pages, every page, Edit bar.
+  features/family/           The Family page: invite link, join code, members.
+  features/settings/         Settings: theme, language, the AI assistant, Sign out.
+  features/addresses/        The family's address book.
   features/lists/            The shopping list: Supermarket, General, your own sections.
   features/larder/           The kitchen: a folder per screen, recipe/ for what
                              they share, timers/, and seed/ (the demo kitchen,

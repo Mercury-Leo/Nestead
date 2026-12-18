@@ -72,7 +72,9 @@ src/
   app/
     App.tsx                  The signed-in app: KitchenProvider around the Shell.
     Shell.tsx                The frame: sidebar or tab bar, page pills, the page, timers.
-    Nav.tsx                  Sidebar, TabBar, More and page pills, from sections.ts.
+    Nav.tsx                  Sidebar, TabBar (Home and pinned pages) and page
+                             pills, from sections.ts.
+    navPrefs.ts              This device's pins and recent pages.
     sections.ts              Every section and its pages; which is lit; pin rules.
     AppRoutes.tsx            Every route; kitchen screens load lazily.
   auth/
@@ -115,8 +117,11 @@ src/
   features/
     board/                   The kanban board: drag and drop, filter, repeating
                              chores, actions, default columns, board.css (global).
-    family/                  The Family page: invite link, join code, members,
-                             theme and language.
+    home/                    Home: what needs doing, recent pages, every page,
+                             and Edit bar for the phone's bar.
+    family/                  The Family page: invite link, join code, members.
+    settings/                Settings: theme, language, the AI assistant, Sign out.
+    addresses/               The family's address book.
     lists/                   The shopping list: page, rows, item and section
                              forms, section drag.
     activities/shows/        Shows: page, cards, add sheet, /api/shows client, writes.
@@ -162,7 +167,7 @@ supabase/schema.sql          Postgres schema; migrations/ for existing projects.
 [src/auth](../src/auth/README.md) · [src/components](../src/components/README.md) ·
 [src/data](../src/data/README.md) · [src/domain](../src/domain/README.md) ·
 [src/i18n](../src/i18n/README.md) · [features/board](../src/features/board/README.md) ·
-[features/family](../src/features/family/README.md) · [features/lists](../src/features/lists/README.md) ·
+[features/home](../src/features/home/README.md) · [features/family](../src/features/family/README.md) · [features/settings](../src/features/settings/README.md) · [features/addresses](../src/features/addresses/README.md) · [features/lists](../src/features/lists/README.md) ·
 [features/activities](../src/features/activities/README.md) ·
 [features/larder](../src/features/larder/README.md) and its
 [add](../src/features/larder/add/README.md), [cook](../src/features/larder/cook/README.md),
