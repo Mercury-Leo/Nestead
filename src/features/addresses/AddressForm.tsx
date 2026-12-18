@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, InputHTMLAttributes, KeyboardEvent, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useSession } from '../../../auth/session';
-import { Button, TextField } from '../../../components/ui';
-import type { Address } from '../../../domain/types';
+import { useSession } from '../../auth/session';
+import { Button, TextField } from '../../components/ui';
+import type { Address } from '../../domain/types';
 import { EMPTY_FIELDS, fieldsOf, saveAddress } from './actions';
 import type { AddressFields } from './actions';
 import type { AddressSuggestion } from './addressSearch';

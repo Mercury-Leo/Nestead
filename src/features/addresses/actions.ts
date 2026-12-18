@@ -1,5 +1,5 @@
-import type { DataStore } from '../../../data/types';
-import type { Address, NewRow } from '../../../domain/types';
+import type { DataStore } from '../../data/types';
+import type { Address, NewRow } from '../../domain/types';
 
 /** The form's five fields, as typed. */
 export interface AddressFields {

@@ -1,4 +1,4 @@
-import type { AddressSuggestion } from '../../../../server/places';
+import type { AddressSuggestion } from '../../../server/places';
 
 export type { AddressSuggestion };
 

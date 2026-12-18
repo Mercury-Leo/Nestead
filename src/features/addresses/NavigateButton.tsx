@@ -1,8 +1,8 @@
 import { Navigation } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { navigationUrl } from '../../../domain/addresses/links';
-import type { NavigationPlatform } from '../../../domain/addresses/links';
-import type { Address } from '../../../domain/types';
+import { navigationUrl } from '../../domain/addresses/links';
+import type { NavigationPlatform } from '../../domain/addresses/links';
+import type { Address } from '../../domain/types';
 import s from './Addresses.module.css';
 
 /*
@@ -16,7 +16,7 @@ import s from './Addresses.module.css';
  * handed to the operating system, not a layout, and a narrow desktop window
  * has no app chooser to open.
  *
- * Links carry the street and city only (../../../domain/addresses/links.ts).
+ * Links carry the street and city only (../../domain/addresses/links.ts).
  */
 
 export function navigationPlatform(): NavigationPlatform {

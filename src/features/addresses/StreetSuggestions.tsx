@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { cx } from '../../../components/ui';
+import { cx } from '../../components/ui';
 import { suggestAddresses } from './addressSearch';
 import type { AddressSuggestion, Suggestions } from './addressSearch';
 import s from './Addresses.module.css';

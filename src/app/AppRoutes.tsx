@@ -20,7 +20,7 @@ const FamilyPage = lazy(() => import('../features/family/FamilyPage').then((m) =
 // Shows also starts loading as someone heads for its link (warm.ts).
 const LazyShows = lazy(() => loadShows().then((m) => ({ default: m.Shows })));
 const HistoryPage = lazy(() => import('../features/board/history/HistoryPage').then((m) => ({ default: m.HistoryPage })));
-const AddressesPage = lazy(() => import('../features/family/addresses/AddressesPage').then((m) => ({ default: m.AddressesPage })));
+const AddressesPage = lazy(() => import('../features/addresses/AddressesPage').then((m) => ({ default: m.AddressesPage })));
 
 function Loading(): JSX.Element {
   const { t } = useTranslation();

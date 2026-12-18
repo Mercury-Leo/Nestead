@@ -13,7 +13,7 @@ Address suggestions for the address form's street field: `GET /api/places?q=…`
 
 ## How it works
 - Production: `../../functions/api/places.ts` is the Cloudflare Pages Function at `/api/places`. Development and `vite preview`: `../../vite.config.ts` mounts the same handler. Both take the provider from `defaultAddressProvider()`.
-- The browser calls only `/api/places`, through `../../src/features/family/addresses/addressSearch.ts`, and never learns which service answered. Requests from the service come from the server, so family members' addresses and IPs reach it only as the server's query.
+- The browser calls only `/api/places`, through `../../src/features/addresses/addressSearch.ts`, and never learns which service answered. Requests from the service come from the server, so family members' addresses and IPs reach it only as the server's query.
 - The query must be 3 to 200 characters. Hebrew letters ask for local names (`language: 'he'`), anything else for English. At most 6 suggestions come back.
 - A provider gives its data's credit as `attribution`, which the handler passes on and the form shows under the list. Photon's is "© OpenStreetMap contributors", which OpenStreetMap's licence asks for.
 - Statuses: `invalid-query` 400, `limit` 429 (the provider throws `PlacesProviderError('limit')`), `places-failed` 502 (anything else it throws), `timeout` 504 (5 s); other methods get 405. Answers are cached by the browser for a day (`private, max-age=86400`), errors not at all.
@@ -28,14 +28,14 @@ Nothing in `src/` changes.
 
 ## Connections
 - Uses: web standards only (`fetch`, `URL`, `Response`), and Photon's API.
-- Used by: `../../functions/api/places.ts`, `../../vite.config.ts`, and, for types only, `../../src/features/family/addresses/`.
+- Used by: `../../functions/api/places.ts`, `../../vite.config.ts`, and, for types only, `../../src/features/addresses/`.
 
 ## Rules & gotchas
 - Only `provider.ts` and the provider's own file name a service. `places.test.ts` fails if `src/` mentions Photon or komoot, or if the handler, types, the Pages Function or `vite.config.ts` name Photon.
 - Browser code imports only types from here (`import type`), as with `../search/`.
 - Photon refuses `lang=he` with a 400. A Hebrew query sends no language and gets local names, which in Israel are Hebrew.
 - Komoot's server is shared and promises no uptime, and asks for fair use; the endpoint is public, like `/api/search`. If it throttles or goes away, the form simply shows no suggestions, and a self-hosted Photon takes the same requests (`photonProvider({ baseUrl })`).
-- Only what is typed in the street and city fields is sent. Never the name, apartment or door code (`../../src/features/family/addresses/AddressForm.tsx`, tested there).
+- Only what is typed in the street and city fields is sent. Never the name, apartment or door code (`../../src/features/addresses/AddressForm.tsx`, tested there).
 
 ## Tests
 `places.test.ts`:

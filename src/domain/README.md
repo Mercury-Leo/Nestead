@@ -44,7 +44,7 @@ Pure TypeScript shared by every layer: the entity types, board ordering, the kit
 - More in [ARCHITECTURE.md](../../docs/ARCHITECTURE.md#the-kitchen-larder).
 
 ## Connections
-Imports nothing outside `domain/`. Used by `../data/`, `../auth/`, `../features/board/`, `../features/lists/`, every folder in `../features/larder/`, `../features/activities/shows/` and `../features/family/addresses/`.
+Imports nothing outside `domain/`. Used by `../data/`, `../auth/`, `../features/board/`, `../features/lists/`, every folder in `../features/larder/`, `../features/activities/shows/` and `../features/addresses/`.
 
 ## Rules & gotchas
 - `types.ts` mirrors `../../supabase/schema.sql`: change both (`types.ts` header).
