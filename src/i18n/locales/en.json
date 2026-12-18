@@ -109,6 +109,20 @@
       "cancel": "Cancel and sign out"
     }
   },
+  "home": {
+    "needsYou": "Needs you",
+    "open_one": "{{count, number}} open",
+    "open_other": "{{count, number}} open",
+    "dueToday_one": "{{count, number}} due today",
+    "dueToday_other": "{{count, number}} due today",
+    "late_one": "{{count, number}} late",
+    "late_other": "{{count, number}} late",
+    "toBuy_one": "{{count, number}} to buy",
+    "toBuy_other": "{{count, number}} to buy",
+    "failed": "Couldn’t read this.",
+    "recent": "Recently",
+    "everything": "Everything"
+  },
   "board": {
     "title": "Board",
     "iAm": "I am",

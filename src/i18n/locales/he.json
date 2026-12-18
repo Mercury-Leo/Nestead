@@ -110,6 +110,24 @@
       "cancel": "ביטול והתנתקות"
     }
   },
+  "home": {
+    "needsYou": "מחכה לכם",
+    "open_one": "{{count, number}} פתוחה",
+    "open_two": "{{count, number}} פתוחות",
+    "open_other": "{{count, number}} פתוחות",
+    "dueToday_one": "{{count, number}} להיום",
+    "dueToday_two": "{{count, number}} להיום",
+    "dueToday_other": "{{count, number}} להיום",
+    "late_one": "{{count, number}} באיחור",
+    "late_two": "{{count, number}} באיחור",
+    "late_other": "{{count, number}} באיחור",
+    "toBuy_one": "{{count, number}} לקנייה",
+    "toBuy_two": "{{count, number}} לקנייה",
+    "toBuy_other": "{{count, number}} לקנייה",
+    "failed": "לא הצלחנו לקרוא את זה.",
+    "recent": "לאחרונה",
+    "everything": "הכול"
+  },
   "board": {
     "title": "לוח",
     "iAm": "אני",

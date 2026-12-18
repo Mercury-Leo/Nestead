@@ -61,7 +61,7 @@ export function HistoryPage(): JSX.Element {
         memberId: me.id,
       });
       if (result !== null) {
-        navigate('/', { state: { restored: { taskId: result.taskId, title: entry.title, column: result.column.name } } });
+        navigate('/board', { state: { restored: { taskId: result.taskId, title: entry.title, column: result.column.name } } });
       }
     } catch {
       // A failed write is undone by the cache, as everywhere else; the button comes back to try again.

@@ -44,7 +44,7 @@ async function render(): Promise<HTMLElement> {
           <MemoryRouter initialEntries={['/history']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
             <Routes>
               <Route path="/history" element={<HistoryPage />} />
-              <Route path="/" element={<Spy />} />
+              <Route path="/board" element={<Spy />} />
             </Routes>
           </MemoryRouter>
         </SessionContext.Provider>
@@ -142,7 +142,7 @@ describe('HistoryPage', () => {
 
     expect(creating).toHaveBeenCalledTimes(1);
     expect(await store.tasks.list()).toHaveLength(1);
-    expect(landed?.pathname).toBe('/');
+    expect(landed?.pathname).toBe('/board');
   });
 
   it('brings the button back, with no unhandled rejection, when a Restore fails', async () => {
@@ -160,7 +160,7 @@ describe('HistoryPage', () => {
     // And the next press works.
     await click(button);
     expect(await store.tasks.list()).toHaveLength(1);
-    expect(landed?.pathname).toBe('/');
+    expect(landed?.pathname).toBe('/board');
   });
 
   it('filters by who did it', async () => {
@@ -187,7 +187,7 @@ describe('HistoryPage', () => {
 
     const [task] = await store.tasks.list();
     expect(task).toMatchObject({ title: 'Parcel', icon: '📦', columnId: house.id, done: false });
-    expect(landed?.pathname).toBe('/');
+    expect(landed?.pathname).toBe('/board');
     expect(landed?.state).toEqual({ restored: { taskId: task?.id, title: 'Parcel', column: 'House' } });
   });
 });

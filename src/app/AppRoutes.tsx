@@ -4,10 +4,11 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { LoadFailed } from '../components/LoadFailed';
 import { BoardPage } from '../features/board/BoardPage';
+import { HomePage } from '../features/home/HomePage';
 import { useKitchen } from '../features/larder/KitchenContext';
 import { loadShows, loadedShows } from './warm';
 
-// The board is home, so kitchen screens load when first visited, not up front.
+// Home and the board load up front; kitchen screens and the rest when first visited.
 const Library = lazy(() => import('../features/larder/library/Library').then((m) => ({ default: m.Library })));
 const Search = lazy(() => import('../features/larder/search/Search').then((m) => ({ default: m.Search })));
 const RecipeDetail = lazy(() => import('../features/larder/detail/RecipeDetail').then((m) => ({ default: m.RecipeDetail })));
@@ -44,13 +45,14 @@ export function AppRoutes(): JSX.Element {
   const { loaded, failed, retry } = useKitchen();
   // Kitchen screens wait for their first read, so no empty state or "not
   // found" flashes up before the rows arrive, and none stands in for rows
-  // that failed to arrive. The board does not wait.
+  // that failed to arrive. Home and the board do not wait.
   const waiting = failed ? <LoadFailed onRetry={retry} /> : <Loading />;
   const page = (node: ReactNode): ReactNode => (loaded ? <Suspense fallback={<Loading />}>{node}</Suspense> : waiting);
 
   return (
     <Routes>
-      <Route path="/" element={<BoardPage />} />
+      <Route path="/" element={<HomePage />} />
+      <Route path="/board" element={<BoardPage />} />
       {/* Not a kitchen screen: it waits for its own first read. */}
       <Route path="/history" element={<Suspense fallback={<Loading />}><HistoryPage /></Suspense>} />
       <Route path="/library" element={page(<Library />)} />
