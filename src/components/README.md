@@ -4,7 +4,7 @@ App-wide UI: the generic kit in `ui/`, the light and dark theme in `theme/`, and
 ## Files
 | File | Responsibility |
 | --- | --- |
-| `Brand.tsx` | `BrandMark` jar SVG and the "Nestead" link home. |
+| `Brand.tsx` | `BrandMark`, the app icon's nest-and-roof drawing (redraw it with `public/icons/icon.svg`), and the "Nestead" link home. |
 | `ErrorBoundary.tsx` | Catches a screen that failed to render and offers Reload; `resetKey` clears it. |
 | `LoadFailed.tsx` | In place of Loading when a screen's first read failed: says the family's data did not arrive, and Try again calls `onRetry`. |
 | `PageHeader.tsx` (+ `PageHeader.module.css`) | Serif page title, subtitle and actions. |
