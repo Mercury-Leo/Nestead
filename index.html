@@ -5,10 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Nestead</title>
     <!-- Installable on a phone's home screen. The theme colours are --paper in
-         each theme (styles/tokens.css); icons are drawn from public/icons/icon.svg. -->
+         each theme (styles/tokens.css); icons are drawn from public/icons/icon.svg.
+         Icons are cached for a day under fixed names (public/_headers): when
+         they are redrawn, raise ?v= here and in manifest.webmanifest so
+         browsers fetch the new ones. -->
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="icon" href="/icons/icon.svg?v=2" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=2" />
     <meta name="theme-color" content="#f7f2ea" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#14181d" media="(prefers-color-scheme: dark)" />
     <meta name="mobile-web-app-capable" content="yes" />
