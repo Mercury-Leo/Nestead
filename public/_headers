@@ -7,11 +7,15 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-# Fixed names that change rarely. A day, then re-check.
+# Fixed names that change rarely. A day, then re-check. Links to them carry
+# ?v= (index.html, manifest.webmanifest): raise it when the icons change.
 /icons/*
   Cache-Control: public, max-age=86400
+
+# The manifest names the icons, so it is re-checked on every use: a kept copy
+# would point an install at the old icons for up to a day.
 /manifest.webmanifest
-  Cache-Control: public, max-age=86400
+  Cache-Control: no-cache
 
 # Read by open tabs to learn that a deploy has happened (src/app/update.ts):
 # never kept anywhere, so the answer is always this deploy's.
