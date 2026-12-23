@@ -1,6 +1,8 @@
--- Nestead — TARGET Postgres schema for the future Supabase backend.
+-- Nestead: the whole Postgres schema of the Supabase backend.
 --
--- STATUS: reviewed only. This file has NOT been applied to any project.
+-- The production project was built from this file as it once was, then brought
+-- up to date by the files in migrations/. Run it as it is only on a new, empty
+-- project, which then needs none of them.
 --
 -- Scope is what the app actually does today: a kanban board, the people who
 -- share it, the kitchen (recipes, diet profile, shopping list and recipe
@@ -187,10 +189,20 @@ create policy families_read on families
 create policy families_write on families
   for update to authenticated using (id = current_family_id())
   with check (id = current_family_id());
+-- The name only: the join code changes through rotate_join_code(), or a member
+-- could set one short enough to guess.
+revoke insert, update, delete on families from anon, authenticated;
+grant  update (name)          on families to authenticated;
 
-create policy members_all on members
-  for all to authenticated using (family_id = current_family_id())
-  with check (family_id = current_family_id());
+-- Everyone sees the family's members, and changes only their own name and
+-- colour. People join through create_family() and join_family() alone.
+create policy members_read on members
+  for select to authenticated using (family_id = current_family_id());
+create policy members_write_self on members
+  for update to authenticated using (id = auth.uid())
+  with check (id = auth.uid() and family_id = current_family_id());
+revoke insert, update, delete on members from anon, authenticated;
+grant  update (name, color)   on members to authenticated;
 
 create policy board_columns_all on board_columns
   for all to authenticated using (family_id = current_family_id())
@@ -334,15 +346,16 @@ as $fn$
   select name from families where join_code = upper(trim(code));
 $fn$;
 
--- Functions are executable by PUBLIC unless told otherwise. The helpers are
--- internal to the definer functions above and must not be callable at all.
-revoke all on function generate_join_code()         from public;
-revoke all on function pick_member_color(uuid)      from public;
+-- Functions are executable by PUBLIC unless told otherwise, and Supabase grants
+-- new ones to anon and authenticated by name too: revoke from each. The helpers
+-- are internal to the definer functions above and must not be callable at all.
+revoke all on function generate_join_code()         from public, anon, authenticated;
+revoke all on function pick_member_color(uuid)      from public, anon, authenticated;
 
-revoke all on function create_family(text, text)    from public;
-revoke all on function join_family(text, text)      from public;
-revoke all on function rotate_join_code()           from public;
-revoke all on function current_family_id()          from public;
+revoke all on function create_family(text, text)    from public, anon;
+revoke all on function join_family(text, text)      from public, anon;
+revoke all on function rotate_join_code()           from public, anon;
+revoke all on function current_family_id()          from public, anon;
 revoke all on function invite_family_name(text)     from public;
 
 grant execute on function create_family(text, text) to authenticated;
