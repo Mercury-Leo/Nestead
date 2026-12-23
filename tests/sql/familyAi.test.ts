@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { toClaim, toPeek } from '../../server/ai/store';
 
 /*
  * claim_ai_request() and the other AI functions in supabase/schema.sql, on an
@@ -186,6 +187,29 @@ describe('family_ai_status', () => {
     await addMember(FAMILY_A, user(1));
     await db.query(`insert into ai_usage_days values (${FREE_DAY}, 44)`);
     expect(await status(user(1))).toMatchObject({ free_used: 0, free_left: 1 });
+  });
+
+  it('foretells the claim that follows it: free, the user at the cap, the app at the cap, a family key', async () => {
+    const both = async (id: string) => {
+      const peek = toPeek(await status(id));
+      const { mode, scope } = toClaim(await claim(id)) as { mode: string; scope?: string };
+      return { peek, claimed: scope === undefined ? { mode } : { mode, scope } };
+    };
+    await addMember(FAMILY_A, user(1));
+    for (let n = 0; n < 5; n += 1) expect(await both(user(1))).toEqual({ peek: { mode: 'free' }, claimed: { mode: 'free' } });
+    expect(await both(user(1))).toEqual({ peek: { mode: 'quota-exceeded', scope: 'user' }, claimed: { mode: 'quota-exceeded', scope: 'user' } });
+
+    await db.exec('reset role');
+    await db.query(`update ai_usage_days set count = 45 where day = ${FREE_DAY}`);
+    await addMember(FAMILY_A, user(2));
+    expect(await both(user(2))).toEqual({ peek: { mode: 'quota-exceeded', scope: 'app' }, claimed: { mode: 'quota-exceeded', scope: 'app' } });
+
+    await addFamilyKey(FAMILY_A, user(1), 'vendor/model');
+    expect(await both(user(2))).toEqual({ peek: { mode: 'family', model: 'vendor/model' }, claimed: { mode: 'family' } });
+  });
+
+  it("refuses a user in no family with the code the server reads as no-family", async () => {
+    await expect(status(user(9))).rejects.toMatchObject({ code: 'P0001' });
   });
 
   it('never returns less than zero left, even past the cap', async () => {

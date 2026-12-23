@@ -12,13 +12,14 @@ Shared family app: Home (what needs doing, every page), a kanban board, Larder, 
 - Backend: `SessionProvider` (`src/auth/session.tsx`) picks demo or Supabase by `VITE_BACKEND`, the only place that names one; a backend is a `DataStore` that passes `runDataStoreContract()` unchanged plus an `Account` (`src/data/types.ts`). Porting steps: `docs/ARCHITECTURE.md#swapping-the-backend`.
 - Supabase: only `src/data/supabase/` imports `@supabase/supabase-js` or that folder, bar `session.tsx`; `src/data/boundary.test.ts` fails otherwise.
 - Cache: `withCache()` wraps every backend, so writes show before the backend confirms (`src/data/cache.ts`). A failed read is retried and never makes rows up; screens show `LoadFailed` for `failed && !loaded`, never an empty state (`src/components/LoadFailed.tsx`).
-- Device copy: on Supabase, `withCache(store, copy)` shows the rows this device saved (IndexedDB, `src/data/offline/`) until a read lands, and saves every read and confirmed write; saved rows count as `loaded`, with `savedAt` set. Every launch opens from the saved family and checks membership behind the app (`src/auth/accountSession.tsx`), so the app opens offline. The shell's banner shows while saved rows stand in for failed reads; a write undone for want of a connection (`ConnectionLost`) says "Not saved".
+- Device copy: on Supabase, `withCache(store, copy)` shows the rows this device saved (IndexedDB, `src/data/offline/`) until a read lands, and saves every read and confirmed write; saved rows count as `loaded`, with `savedAt` set, but not as `fresh`, which any write nobody asked for waits on. Every launch opens from the saved family and checks membership behind the app (`src/auth/accountSession.tsx`), so the app opens offline. The shell's banner shows while saved rows stand in for failed reads; any write undone says "Not saved", blaming the connection only for `ConnectionLost`; one nobody asked for goes through `quietly()`.
 - Session: screens rely only on the `Session` type in `src/auth/session.tsx`, never on which session provides it.
 - Domain: `src/domain/` is pure and imports nothing outside itself; `types.ts` mirrors `supabase/schema.sql`.
 - Kitchen: screens read shared rows from `useKitchen()` and write through `src/features/larder/actions.ts`.
 - Import API: one `(Request) => Response` handler in `server/import/`, run by `vite.config.ts` in dev and preview and `functions/api/import.ts` on Cloudflare.
 - Search API: the same shape in `server/search/` (`functions/api/search.ts`); it returns links on recipe sites the importer reads, and the one chosen goes through `/api/import`.
 - Shows API: the same shape in `server/shows/` (`functions/api/shows.ts`): search and one title's details from a `ShowsProvider`, OMDb today, chosen only in `server/shows/provider.ts`; called only to add a show or refresh one; the details are saved as a `shows` row, so the list never calls it.
+- Search and Shows are for signed-in members only: `membersOnly()` in `server/member/` wraps both, since they spend allowances every family shares. The browser sends `session.token`. The demo backend is not gated.
 - Places API: the same shape in `server/places/` (`functions/api/places.ts`): address suggestions from an `AddressProvider` chosen in `server/places/provider.ts` (Photon today); the browser calls only `/api/places`.
 - AI API: the same shape in `server/ai/` (`functions/api/ai/[[path]].ts`): one model call per read, validated into `ImportedRecipe`, never acted on; Supabase is called with the member's own token; family keys are encrypted by the server (`AI_KEY_SECRET`).
 - Text: UI strings come from `t()`, with keys typed from `src/i18n/locales/en.json`.
@@ -49,6 +50,7 @@ Shared family app: Home (what needs doing, every page), a kanban board, Larder, 
 | `server/shows/` | Shows API: a provider interface, OMDb behind it (`provider.ts` is the swap point), search, one title's details, normalising | [README](server/shows/README.md) |
 | `server/places/` | Address suggestions: the `AddressProvider` interface, Photon behind it | [README](server/places/README.md) |
 | `server/ai/` | AI recipe reading: OpenRouter, key encryption, output validation | [README](server/ai/README.md) |
+| `server/member/` | Members-only door for routes that spend a shared allowance (Search, Shows) | [README](server/member/README.md) |
 | `supabase/` | Schema, migrations, CLI config | [README](supabase/README.md) |
 | `scripts/perf/` | Performance measurements: bundle, page load, interactions, database; results in `docs/PERFORMANCE.md` | [README](scripts/perf/README.md) |
 | `.claude/skills/` | Claude Code skills: `preview` builds the production bundle and opens it on port 4173 for the user to test, signed in | [SKILL.md](.claude/skills/preview/SKILL.md) |
@@ -74,6 +76,7 @@ Shared family app: Home (what needs doing, every page), a kanban board, Larder, 
 - Hebrew ingredient names live apart from the catalog, in `src/domain/kitchen/hebrewNames.ts`, keyed by catalog id: a new catalog item needs its Hebrew names there too. A recipe whose lines mostly match nothing (another language) gets no diet verdict in the import preview (`mostlyUnrecognised()`).
 - Don't add `StrictMode`: `src/main.tsx` leaves it out so the demo seed does not run twice.
 - The Browser pane cannot register service workers: check `/sw.js` on a build in headless Chrome (`src/app/README.md`).
+- A build adds a Content-Security-Policy to `index.html` (`contentPolicy()` in `vite.config.ts`), which the dev server has not: a new host called from the browser must be added there.
 - `index.html` reads the theme and locale preferences before React; keep its keys in step with `src/components/theme/theme.tsx` and `src/i18n/i18n.ts`.
 - Auth screens take the `Account` as a prop from `AccountSession`; never reach for a backend client in a screen.
 - supabase-js sets no time limits; `src/data/supabase/timeLimits.ts` adds them to token requests (8 s) and reads (15 s) only, never to writes. While a refresh fails for want of a connection, the person stays signed in and sees the saved copy when one is kept, else LoadFailed (`watchUser()` in `supabaseAccount.ts`).

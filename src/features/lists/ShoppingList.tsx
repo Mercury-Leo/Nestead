@@ -373,10 +373,10 @@ export function ShoppingList(): JSX.Element {
             {empty}
             {list}
           </div>
-          <aside className={s.side}>
+          <div className={s.side}>
             {onList}
             {leftOffCard}
-          </aside>
+          </div>
         </div>
       ) : (
         <>

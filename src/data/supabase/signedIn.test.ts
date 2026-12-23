@@ -170,6 +170,19 @@ describe('the Supabase adapter when the network fails', () => {
     expect(await failure(createSupabaseStore('f', client).listItems.remove('item'))).toBeInstanceOf(ConnectionLost);
   });
 
+  it('tells a photo that never reached the server from one the server turned down', async () => {
+    const { client } = fakeClient();
+    let error: Error = Object.assign(new Error('Failed to fetch'), { name: 'StorageUnknownError' });
+    const storage = { from: () => ({ upload: async () => ({ data: null, error }) }) };
+    const { photos } = createSupabaseStore('f', Object.assign(client, { storage }) as unknown as SupabaseClient);
+    expect(await failure(photos.put(new Blob()))).toBeInstanceOf(ConnectionLost);
+
+    error = Object.assign(new Error('The object exceeded the maximum allowed size'), { name: 'StorageApiError' });
+    const refused = await failure(photos.put(new Blob()));
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused).not.toBeInstanceOf(ConnectionLost);
+  });
+
   it('never blames the connection for a refusal', async () => {
     const { client, state } = fakeClient();
     state.listError = { message: 'permission denied for table list_items' };

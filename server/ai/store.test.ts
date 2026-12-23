@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { StoreError, postgrestStore, toClaim } from './store';
+import { StoreError, postgrestStore, toClaim, toPeek } from './store';
 import { strictFetch } from './testing';
 
 const TOKEN = 'eyJmember.token.sig';
@@ -24,6 +24,18 @@ describe('postgrestStore', () => {
     const headers = init.headers as Record<string, string>;
     expect(headers.apikey).toBe('sb_publishable_x');
     expect(headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('looks before it claims through the status call, which counts nothing', async () => {
+    const { fetch, store: s } = store(reply({ has_key: false, key_hint: null, model: null, free_used: 1, free_limit: 5, free_left: 4 }));
+    expect(await s.peek()).toEqual({ mode: 'free' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0]![0]).toBe('https://proj.supabase.co/rest/v1/rpc/family_ai_status');
+    expect(await store(reply({ message: 'JWT expired' }, 401)).store.peek()).toBe('unauthorized');
+    expect(await store(reply({ code: 'P0001', message: 'You do not belong to a family' }, 400)).store.peek()).toEqual({ mode: 'no-family' });
+    for (const answer of [reply({ code: 'PGRST100' }, 400), reply({}, 500), reply({}), new TypeError('network')]) {
+      expect(await store(answer).store.peek().catch((caught: unknown) => caught)).toBeInstanceOf(StoreError);
+    }
   });
 
   it('sends the ciphertext and hint by name when storing', async () => {
@@ -57,6 +69,22 @@ describe('postgrestStore', () => {
     // strictFetch only works when called unbound (this === undefined)
     // If the code did options.fetch(...), this would be options and it would throw
     expect(await postgrestStore({ url: 'https://proj.supabase.co/', key: 'sb_publishable_x', token: TOKEN, fetch: strictFetch(() => reply({ mode: 'free' })), timeoutMs: 1000 }).claim()).toEqual({ mode: 'free' });
+  });
+});
+
+describe('toPeek', () => {
+  const status = { has_key: false, model: null, free_used: 0, free_limit: 5, free_left: 5 };
+
+  it('foretells the claim: the family key, a free read, or whose allowance is gone', () => {
+    expect(toPeek({ ...status, has_key: true, model: 'a/b', free_left: 0 })).toEqual({ mode: 'family', model: 'a/b' });
+    expect(toPeek({ ...status, has_key: true })).toEqual({ mode: 'family', model: null });
+    expect(toPeek({ ...status, free_used: 4, free_left: 1 })).toEqual({ mode: 'free' });
+    expect(toPeek({ ...status, free_used: 5, free_left: 0 })).toEqual({ mode: 'quota-exceeded', scope: 'user' });
+    expect(toPeek({ ...status, free_used: 2, free_left: 0 })).toEqual({ mode: 'quota-exceeded', scope: 'app' });
+  });
+
+  it('refuses anything else', () => {
+    for (const body of [null, 'free', {}, { has_key: true }, { ...status, free_left: '3' }]) expect(() => toPeek(body)).toThrow(StoreError);
   });
 });
 

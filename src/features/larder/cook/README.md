@@ -23,6 +23,7 @@ Cook mode (`/recipe/:id/cook?step=N`): full screen, one step at a time, with tap
 
 ## Rules & gotchas
 - A timer is matched to its chip by recipe id and `chipKey()`, which is the step index plus the time's character offset (`../recipe/StepText.tsx`). Editing a step's text moves the offsets.
+- The recipe's title is the page's `<h1>`: on screen on desktop, visually hidden on phones, where the step has the room.
 - `../../../app/Shell.tsx` removes the sidebar and tab bar on this route.
 - Cook mode keeps its own dark tokens in both themes (`CookMode.module.css`, per the header of `../../../styles/tokens.css`).
 - It is read from across the kitchen: say less rather than set smaller type.

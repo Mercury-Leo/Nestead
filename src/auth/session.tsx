@@ -39,9 +39,14 @@ export interface Session {
    */
   refreshFamily?: () => Promise<void>;
   /**
-   * Real auth only: AI recipe reading. The token is for Nestead's own /api/ai
-   * routes (src/ai/client.ts); the rest reads and changes the family's AI
-   * settings, never the key itself.
+   * Real auth only: the access token for Nestead's own members-only routes
+   * (server/member), sent through memberHeaders(). Null when signed out.
+   */
+  token?: () => Promise<string | null>;
+  /**
+   * Real auth only: AI recipe reading. The token is the one above, for the
+   * /api/ai routes (src/ai/client.ts); the rest reads and changes the family's
+   * AI settings, never the key itself.
    */
   ai?: {
     token: () => Promise<string | null>;

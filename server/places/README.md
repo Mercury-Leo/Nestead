@@ -34,7 +34,7 @@ Nothing in `src/` changes.
 - Only `provider.ts` and the provider's own file name a service. `places.test.ts` fails if `src/` mentions Photon or komoot, or if the handler, types, the Pages Function or `vite.config.ts` name Photon.
 - Browser code imports only types from here (`import type`), as with `../search/`.
 - Photon refuses `lang=he` with a 400. A Hebrew query sends no language and gets local names, which in Israel are Hebrew.
-- Komoot's server is shared and promises no uptime, and asks for fair use; the endpoint is public, like `/api/search`. If it throttles or goes away, the form simply shows no suggestions, and a self-hosted Photon takes the same requests (`photonProvider({ baseUrl })`).
+- Komoot's server is shared and promises no uptime, and asks for fair use; the endpoint is public, like `/api/import`. If it throttles or goes away, the form simply shows no suggestions, and a self-hosted Photon takes the same requests (`photonProvider({ baseUrl })`).
 - Only what is typed in the street and city fields is sent. Never the name, apartment or door code (`../../src/features/addresses/AddressForm.tsx`, tested there).
 
 ## Tests

@@ -12,7 +12,7 @@ Things the family does together outside the kitchen. One page so far: Shows (`/s
 | `shows/AddShow.tsx` (+ `AddShow.module.css`) | The add sheet: search, results, preview, save. |
 | `shows/Poster.tsx` (+ `Poster.module.css`, `Poster.test.tsx`) | The saved poster link as an `<img>` at the width drawn (`posterSrcSet()`), or a tile with the kind's icon when there is none or it fails. |
 | `shows/actions.ts` (+ `actions.test.ts`) | The writes: `addShow()`, `cycleStatus()`, `dropShow()`, `restoreShow()`, `toggleFavorite()`, `setTags()`, `refreshShow()`, `fillGenres()`, `removeShow()`. |
-| `shows/client.ts` (+ `client.test.ts`) | Browser client for `/api/shows`: `searchShows()`, `lookupShow()`; types only from `../../../server/shows`. It never knows which service answers. |
+| `shows/client.ts` (+ `client.test.ts`) | Browser client for `/api/shows`: `searchShows()`, `lookupShow()`; types only from `../../../server/shows`. Each takes `session.token` and sends it, since the route is for members only. It never knows which service answers. |
 | `shows/labels.ts` | Words for statuses, kinds and genres (`GENRE_KEY`, `genreLabel()`); `imdbUrl()`. |
 | `shows/share.ts` (+ `share.test.ts`) | `shareOrCopy()`: the device's share sheet, or the clipboard, for a show's line and IMDb link. |
 
@@ -41,7 +41,7 @@ Things the family does together outside the kitchen. One page so far: Shows (`/s
 - The Shows collection is not read at sign-in (`preloadStore()` leaves it out). A pointer over the Activities link, a press on it or focus starts the page's code and its first read (`../../app/warm.ts`), so the page usually opens with its rows; otherwise it shows Loading until its first read.
 
 ## Connections
-- Uses: `../../auth/session.tsx`, `../../data/useCollection.ts`, `../../data/local/localStore.ts` (preference helpers), `../../domain/shows.ts`, `../../components/` (PageHeader, ui), `../../hooks/useMediaQuery.ts`, `../../i18n/`, and types from `../../../server/shows/`.
+- Uses: `../../auth/session.tsx`, `../../auth/memberHeaders.ts`, `../../data/useCollection.ts`, `../../data/local/localStore.ts` (preference helpers), `../../domain/shows.ts`, `../../components/` (PageHeader, ui), `../../hooks/useMediaQuery.ts`, `../../i18n/`, and types from `../../../server/shows/`.
 - Used by: `../../app/AppRoutes.tsx`.
 
 ## Rules & gotchas

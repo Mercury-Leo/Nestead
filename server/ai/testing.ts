@@ -1,7 +1,7 @@
 // Test-only: shared by the *.test.ts files in this folder. Nothing else may import it.
 import { afterEach, beforeEach, vi } from 'vitest';
 import { createAiHandler } from '.';
-import type { AiOptions, AiStore, ClaimResult } from '.';
+import type { AiOptions, AiStore, ClaimResult, PeekResult } from '.';
 
 export const TOKEN = 'eyJmember.token.sig';
 export const SHARED = 'sk-or-v1-shared000000000000000000000000';
@@ -57,7 +57,9 @@ export function network(routes: { chat?: (init?: RequestInit) => Response | Prom
 
 export function fakeStore(claim: ClaimResult | 'unauthorized', familyId: string | null | 'unauthorized' = FAMILY) {
   const stored: { ciphertext: string; hint: string }[] = [];
+  const peek: PeekResult | 'unauthorized' = claim !== 'unauthorized' && claim.mode === 'family' ? { mode: 'family', model: claim.model } : claim;
   const store: AiStore = {
+    peek: vi.fn(async () => peek),
     claim: vi.fn(async () => claim),
     familyId: vi.fn(async () => familyId),
     storeKey: vi.fn(async (ciphertext: string, hint: string) => {

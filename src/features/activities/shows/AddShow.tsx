@@ -30,7 +30,7 @@ interface Chosen {
 
 export function AddShow({ shows, onClose, onShow }: { shows: readonly Show[]; onClose: () => void; onShow: (show: Show) => void }): JSX.Element {
   const { t } = useTranslation();
-  const { store, me } = useSession();
+  const { store, me, token } = useSession();
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<Kind>('all');
   const [searching, setSearching] = useState(false);
@@ -60,7 +60,7 @@ export function AddShow({ shows, onClose, onShow }: { shows: readonly Show[]; on
     const ticket = ++asked.current;
     setSearching(true);
     setFailure(null);
-    const answer = await searchShows(text, kind === 'all' ? undefined : kind);
+    const answer = await searchShows(text, kind === 'all' ? undefined : kind, token);
     if (ticket !== asked.current) return;
     setSearching(false);
     setHits(answer.ok ? answer.value : null);
@@ -75,7 +75,7 @@ export function AddShow({ shows, onClose, onShow }: { shows: readonly Show[]; on
     }
     const ticket = ++asked.current;
     setChosen({ hit });
-    const answer = await lookupShow(hit.imdbId);
+    const answer = await lookupShow(hit.imdbId, false, token);
     if (ticket !== asked.current) return;
     setChosen(answer.ok ? { hit, details: answer.value } : { hit, failure: answer.failure });
   };

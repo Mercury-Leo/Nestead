@@ -10,6 +10,7 @@ import { useIsDesktop } from '../../../hooks/useMediaQuery';
 import { formatDate, formatNumber } from '../../../i18n';
 import { cycleStatus, dropShow, refreshShow, removeShow, restoreShow, toggleFavorite } from './actions';
 import { STATUS_KEY, genreLabel, imdbUrl, kindLabel, statusLabel } from './labels';
+import { lookupShow } from './client';
 import type { ShowsFailure } from './client';
 import { Poster } from './Poster';
 import { shareOrCopy } from './share';
@@ -143,7 +144,7 @@ function FavoriteStar({ show, onToggle }: { show: Show; onToggle: () => void }):
  */
 function Details({ show, onEditTags }: { show: Show; onEditTags: () => void }): JSX.Element {
   const { t } = useTranslation();
-  const { store } = useSession();
+  const { store, token } = useSession();
   const [refreshing, setRefreshing] = useState(false);
   const [failure, setFailure] = useState<ShowsFailure | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -169,7 +170,7 @@ function Details({ show, onEditTags }: { show: Show; onEditTags: () => void }): 
     setRefreshing(true);
     setFailure(null);
     try {
-      const result = await refreshShow(store, show);
+      const result = await refreshShow(store, show, (imdbId) => lookupShow(imdbId, true, token));
       if (!result.ok) setFailure(result.failure);
     } catch {
       setFailure('failed');

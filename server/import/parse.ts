@@ -77,12 +77,32 @@ function findRecipes(value: unknown, found: Record<string, unknown>[] = []): Rec
   return found;
 }
 
-function imageOf(value: unknown): string | undefined {
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return imageOf(value[0]);
+/**
+ * The first image that is an http(s) address, made absolute. A malformed one
+ * is passed over rather than thrown on: a recipe is worth having without its
+ * photo. So are an empty one, which would be the page itself, and the data:
+ * placeholders of pages that load their photos late.
+ */
+function imageOf(value: unknown, pageUrl: string): string | undefined {
+  if (typeof value === 'string') {
+    if (value.trim() === '') return undefined;
+    try {
+      const url = new URL(value, pageUrl);
+      return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const image = imageOf(item, pageUrl);
+      if (image !== undefined) return image;
+    }
+    return undefined;
+  }
   if (value !== null && typeof value === 'object') {
     const node = value as Record<string, unknown>;
-    return typeof node.url === 'string' ? node.url : typeof node.contentUrl === 'string' ? node.contentUrl : undefined;
+    return imageOf(typeof node.url === 'string' ? node.url : typeof node.contentUrl === 'string' ? node.contentUrl : undefined, pageUrl);
   }
   return undefined;
 }
@@ -252,8 +272,8 @@ export function parseRecipeHtml(html: string, url: string): { recipe: ImportedRe
   const recipe: ImportedRecipe = { url, site: siteOf(url), title, ingredients, steps, equipment: [] };
   const description = clean(node.description);
   if (description !== '') recipe.description = description;
-  const image = imageOf(node.image);
-  if (image !== undefined) recipe.image = new URL(image, url).toString();
+  const image = imageOf(node.image, url);
+  if (image !== undefined) recipe.image = image;
 
   const yieldText = Array.isArray(node.recipeYield) ? node.recipeYield.map(String) : [String(node.recipeYield ?? '')];
   const servings = firstNumber(yieldText);

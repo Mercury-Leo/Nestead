@@ -38,7 +38,7 @@ declare const self: WorkerScope;
 
 const deps: ShellDeps = {
   caches: self.caches,
-  fetch: (input) => fetch(input),
+  fetch: (input, init) => fetch(input, init),
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 

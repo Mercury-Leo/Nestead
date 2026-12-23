@@ -1,9 +1,9 @@
+import type { ShowDetails } from '../../../../server/shows';
 import type { DataStore } from '../../../data/types';
 import { lacksGenres, newShow, nextStatus, refreshPatch, statusPatch } from '../../../domain/shows';
 import type { FetchedDetails } from '../../../domain/shows';
 import type { Show } from '../../../domain/types';
-import { lookupShow } from './client';
-import type { ShowsFailure } from './client';
+import type { ShowsAnswer, ShowsFailure } from './client';
 
 /**
  * The Shows page's writes. Screens decide what to do; these do it through the
@@ -55,12 +55,15 @@ export async function setTags(store: DataStore, show: Show, tags: readonly strin
   return store.shows.update(show.id, { tags: [...tags] });
 }
 
+/** Reads one title now, past the browser's kept answer: lookupShow() with the session's token. */
+export type Lookup = (imdbId: string) => Promise<ShowsAnswer<ShowDetails>>;
+
 /**
  * Reads this one show's details again and saves only the fetched fields. On any
  * failure nothing is written and the saved details stay as they were.
  */
-export async function refreshShow(store: DataStore, show: Show, lookup: typeof lookupShow = lookupShow): Promise<{ ok: true; show: Show } | { ok: false; failure: ShowsFailure }> {
-  const answer = await lookup(show.imdbId, true);
+export async function refreshShow(store: DataStore, show: Show, lookup: Lookup): Promise<{ ok: true; show: Show } | { ok: false; failure: ShowsFailure }> {
+  const answer = await lookup(show.imdbId);
   if (!answer.ok) return answer;
   if (answer.value.imdbId !== show.imdbId) return { ok: false, failure: 'failed' };
   return { ok: true, show: await store.shows.update(show.id, refreshPatch(answer.value, new Date().toISOString())) };
@@ -81,8 +84,8 @@ const FILL_AT_ONCE = 3;
 export async function fillGenres(
   store: DataStore,
   shows: readonly Show[],
-  onProgress: (done: number) => void = () => undefined,
-  lookup: typeof lookupShow = lookupShow,
+  onProgress: (done: number) => void,
+  lookup: Lookup,
 ): Promise<{ done: number; failure?: ShowsFailure }> {
   const queue = shows.filter(lacksGenres);
   let done = 0;
@@ -90,7 +93,7 @@ export async function fillGenres(
   let skipped: ShowsFailure | undefined;
 
   async function fill(show: Show): Promise<void> {
-    const answer = await lookup(show.imdbId, true);
+    const answer = await lookup(show.imdbId);
     if (!answer.ok && (answer.failure === 'limit' || answer.failure === 'unavailable')) {
       stopped ??= answer.failure;
       return;

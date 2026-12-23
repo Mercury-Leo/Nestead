@@ -11,8 +11,8 @@ Recipe search for "Search online": find recipe pages on the web, in English or H
 | `search.test.ts` | Planning, filtering results, the request sent to Tavily, every error. |
 
 ## How it works
-- Production: `../../functions/api/search.ts` is the Cloudflare Pages Function at `/api/search`; the key is the Pages secret `TAVILY_API_KEY`.
-- Development and `vite preview`: `../../vite.config.ts` mounts `createSearchHandler()` at `/api/search`, with `TAVILY_API_KEY` from `.env.local`.
+- Production: `../../functions/api/search.ts` is the Cloudflare Pages Function at `/api/search`; the key is the Pages secret `TAVILY_API_KEY`. Members only: `membersOnly()` (`../member/`) answers anyone else before this handler runs.
+- Development and `vite preview`: `../../vite.config.ts` mounts `createSearchHandler()` at `/api/search`, with `TAVILY_API_KEY` from `.env.local`, behind the same door when `VITE_BACKEND` is `supabase` (the demo has no accounts).
 - A query with Hebrew letters searches `HEBREW_SITES` with "מתכון" added; any other searches `ENGLISH_SITES` with "recipe" added, unless the query has the word already (`planSearch()`).
 - One Tavily call per search: basic depth (1 credit), 20 results asked for, `include_domains` set to the sites' domains, images asked for (`handler.ts`).
 - `toHits()` keeps http(s) pages on a listed site whose path matches its `recipePage`, each once by host and path, up to 12, with the first https picture Tavily found on the page.
@@ -31,7 +31,7 @@ Recipe search for "Search online": find recipe pages on the web, in English or H
 - Browser code imports only types from here (`import type`), as with `../import/`.
 - A site is listed once the importer's fetch gets real recipe pages from it (no 402 or 403), either because the page has schema.org recipe data, or because AI can read it. Sites that refuse our fetch stay out: their hits could never be imported.
 - Tavily's page text (`content`, `include_raw_content`) is never used to read a recipe; `/api/ai/extract` fetches the page itself.
-- Tavily's free plan is 1,000 searches a month. Like `/api/import`, the endpoint is public, so anyone who finds it can spend the month's searches; on the free plan that stops search until the 1st, and bills nothing.
+- Tavily's free plan is 1,000 searches a month, shared by every family. Until 2026-12-23 the endpoint was public and anyone could spend them; now it takes a member. A spent month stops search until the 1st, and bills nothing.
 - Answers never include the key or Tavily's own error text.
 
 ## Tests

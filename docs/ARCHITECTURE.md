@@ -25,7 +25,7 @@ same way the board was, without changing anything the core guarantees.
 | Auth            | Supabase Auth, one account per person | `src/auth/accountSession.tsx` over `src/data/supabase/supabaseAccount.ts` |
 | Auth (demo)     | None: pick a member per tab   | `src/auth/demoSession.tsx`                          |
 | Text            | i18next: English bundled, Hebrew fetched on first use | `src/i18n/`                 |
-| Hosting         | Cloudflare Pages               | static, plus Pages Functions: `/api/import`, `/api/search`, `/api/places`, `/api/ai` |
+| Hosting         | Cloudflare Pages               | static, plus Pages Functions: `/api/import`, `/api/search`, `/api/shows`, `/api/places`, `/api/ai` |
 
 The deploy workflow builds with `VITE_BACKEND=supabase`
 (`.github/workflows/deploy.yml`), and `npm run build` refuses anything else
@@ -157,6 +157,8 @@ functions/api/shows.ts       The same handler as a Cloudflare Pages Function.
 server/places/               Address suggestions: the AddressProvider interface,
                              Photon behind it, chosen in provider.ts.
 functions/api/places.ts      The same handler as a Cloudflare Pages Function.
+server/member/               Members-only door for Search and Shows: asks Supabase
+                             whether the caller's token belongs to a family.
 server/ai/                   AI recipe reading: OpenRouter client, prompt and
                              output validation, page text, key encryption, the
                              Supabase store; index.ts is the public surface.
@@ -177,7 +179,8 @@ supabase/schema.sql          Postgres schema; migrations/ for existing projects.
 [recipe](../src/features/larder/recipe/README.md), [search](../src/features/larder/search/README.md),
 [seed](../src/features/larder/seed/README.md), [timers](../src/features/larder/timers/README.md) ·
 [server/import](../server/import/README.md) · [server/search](../server/search/README.md) ·
-[server/shows](../server/shows/README.md) ·
+[server/shows](../server/shows/README.md) · [server/places](../server/places/README.md) ·
+[server/member](../server/member/README.md) ·
 [server/ai](../server/ai/README.md) · [supabase](../supabase/README.md).
 
 Dependencies point one way: `features` use `components`, `hooks`, `i18n`, `data`
@@ -218,7 +221,10 @@ Done cards fold under their own column as "Done (n)", closed whenever the board
 loads, newest first, and cannot be dragged (untick first). Clear in the fold
 deletes its done one-offs, and `autoClear()` does the same on load for those
 ticked more than a week ago. A repeating chore is never cleared, since it comes
-back on its own. Clearing deletes the task, never its history.
+back on its own. Clearing deletes the task, never its history. What the board
+does by itself, clearing and bringing repeats back, waits until its rows are
+`fresh` (`src/data/cache.ts`): the ones on show may be an old copy, and a task
+done in it may have been reopened since.
 
 History is its own page in the Board section (`features/board/history/`). Every
 tick is a `TaskCompletion` row, so a repeating chore shows every round, and the
@@ -326,7 +332,9 @@ handler, as `functions/api/search.ts` and the same Vite middleware. It asks
 Tavily's search API (free: 1,000 searches a month), limited to recipe sites the
 importer was checked against: English ones, or Hebrew ones when the query has
 Hebrew letters (`sites.ts`). It returns links, not recipes; the one a person
-picks goes through `/api/import` like a pasted link. The key is the server-only
+picks goes through `/api/import` like a pasted link. It answers signed-in
+members only, as Shows does (`server/member/`), since every family shares the
+month's searches. The key is the server-only
 `TAVILY_API_KEY` (`.env.local` locally, a Pages secret in production). Without
 it the endpoint answers `not-configured` and the screen searches the bundled
 web index instead. Hebrew lines match the catalog through
@@ -340,7 +348,8 @@ checked against the diet, and the preview says so
 `POST /api/ai/key` saves a family's own OpenRouter key. Supabase is called with
 the member's own token. A read is one OpenRouter call that must answer in a closed
 JSON schema, with no tools. It is free on Nestead's key and `:free` models, 5
-reads per person and 45 for the app per UTC day, counted in the database; a family
+reads per person and 45 for the app per UTC day, counted in the database once the
+page has loaded, so a page that fails costs nothing; a family
 may add its own key, which the server encrypts (AES-GCM under `AI_KEY_SECRET`) so
 Postgres holds ciphertext only. The answer is validated into `ImportedRecipe`,
 never repaired, and nothing is saved until the person confirms the preview. See

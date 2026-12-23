@@ -279,6 +279,8 @@ export function Shows(): JSX.Element {
 
       <GenreFill shows={rows} missing={rows.filter(lacksGenres).length} />
 
+      {/* The cards are headed h3, so the list needs a heading of its own between them and the page's. */}
+      <h2 className="visually-hidden">{t('shows.list')}</h2>
       {shown.length === 0 ? (
         <div className={s.none}>
           <p>{t('shows.noMatch')}</p>

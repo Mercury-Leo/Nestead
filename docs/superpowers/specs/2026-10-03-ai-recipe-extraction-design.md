@@ -146,6 +146,7 @@ Status, Remove and the model do not pass through the function. The browser calls
 - After the claim (step 3), `fetchPage(url)` from `server/import` fetches the page through the same guard, re-checked on every redirect, within 10 s and 5 MB, and fails with the importer's codes. `pageText()` (§5.6) then gives the text (up to 20,000 characters) and `og:image`. Text that comes out empty is `not-a-recipe`, and the model is not called. The key is decrypted after this fetch, not before it.
 - In step 7, our code sets `url` (the final URL after redirects), `site` (`siteOf()` of it) and `image` (the page's `og:image`). The model's output has no fields for them.
 - The claim comes before the fetch on purpose. A person with no reads left hears so at once, and no page is fetched for a caller who is not signed in. The cost: a fetch that fails after the claim still uses a read. That is rare, because the importer fetched the same page seconds before offering the fallback.
+- **Changed 2026-12-23:** a URL no longer claims before the fetch. The function first reads the allowance without spending it (`family_ai_status()`), so a person with no reads left still hears at once, then fetches the page, and claims only when there is text to read. A page that fails to load costs nothing.
 
 **Save a family key**
 

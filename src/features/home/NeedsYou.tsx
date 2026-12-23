@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { LayoutGrid, ListChecks } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -20,22 +21,34 @@ interface CardProps {
 }
 
 /**
- * One card: a link whose name is one sentence ("Board: 5 open, 2 due today"),
- * made of the words it shows, and Try again beside it while the first read
- * fails. It never shows a number for rows it has not read.
+ * One card: a link that reads as one sentence ("Board: 5 open, 2 due today"),
+ * and Try again beside it while the first read fails. Its name is the text it
+ * shows, with the punctuation hidden from the eye, so voice control finds it by
+ * what is on screen. It never shows a number for rows it has not read.
  */
 function Card({ to, icon: Icon, title, lines, failed, onRetry }: CardProps): JSX.Element {
   const { t } = useTranslation();
   const [count, ...notes] = lines ?? [];
   return (
     <li className={s.card}>
-      <Link to={to} className={s.cardLink} aria-label={lines === undefined ? title : `${title}: ${lines.join(', ')}`}>
+      <Link to={to} className={s.cardLink}>
         <span className={s.cardTitle}>
           <Icon size={18} strokeWidth={2} aria-hidden />
           {title}
+          {count !== undefined && <span className="visually-hidden">: </span>}
         </span>
         {count !== undefined && <span className={s.cardCount}>{count}</span>}
-        {notes.length > 0 && <span className={s.cardNotes}>{notes.join(' · ')}</span>}
+        {notes.length > 0 && (
+          <span className={s.cardNotes}>
+            {notes.map((note, i) => (
+              <Fragment key={note}>
+                {i > 0 && <span aria-hidden> · </span>}
+                <span className="visually-hidden">, </span>
+                {note}
+              </Fragment>
+            ))}
+          </span>
+        )}
       </Link>
       {failed && lines === undefined && (
         <div className={s.cardFailed} role="alert">

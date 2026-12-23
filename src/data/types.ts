@@ -156,7 +156,7 @@ export interface Account {
   // family; that free reads are counted atomically per user per UTC day and for
   // the whole app; and that the plaintext key is never stored.
 
-  /** The signed-in user's access token, for Nestead's own /api/ai routes; null when signed out. */
+  /** The signed-in user's access token, for Nestead's own members-only routes (/api/ai, /api/search, /api/shows); null when signed out. */
   accessToken(): Promise<string | null>;
   /** The family's AI settings as any member may see them. */
   aiStatus(): Promise<AiStatus>;
@@ -170,8 +170,8 @@ export interface Account {
 
 /**
  * A request that failed because the network did, not because the backend
- * refused it. Adapters throw it for that case only, so the app can say "you're
- * offline" without blaming the connection for a refusal (cache.ts onUnsaved(),
+ * refused it. Adapters throw it for that case only, so "Not saved" can say
+ * you're offline without blaming the connection for a refusal (cache.ts onUnsaved(),
  * ../app/UnsavedToast.tsx).
  */
 export class ConnectionLost extends Error {

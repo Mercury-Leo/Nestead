@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLocalStore } from '../../../data/local/localStore';
 import type { DataStore } from '../../../data/types';
 import { addShow, cycleStatus, dropShow, fillGenres, refreshShow, restoreShow, setTags, toggleFavorite } from './actions';
-import type { lookupShow } from './client';
+import type { Lookup } from './actions';
 
 const INCEPTION = { imdbId: 'tt1375666', kind: 'movie' as const, title: 'Inception', year: 2010, runtimeMin: 148, imdbRating: 8.8 };
 
@@ -88,9 +88,9 @@ describe('refreshShow', () => {
   it("saves the newer details and keeps the family's status and star", async () => {
     const { show } = await addShow(store, [], INCEPTION, 'm1');
     const watched = await toggleFavorite(store, await cycleStatus(store, await cycleStatus(store, show)));
-    const lookup = vi.fn<typeof lookupShow>(async () => ({ ok: true, value: { ...INCEPTION, imdbRating: 8.9, plot: 'Newer.' } }));
+    const lookup = vi.fn<Lookup>(async () => ({ ok: true, value: { ...INCEPTION, imdbRating: 8.9, plot: 'Newer.' } }));
     const result = await refreshShow(store, watched, lookup);
-    expect(lookup).toHaveBeenCalledWith('tt1375666', true);
+    expect(lookup).toHaveBeenCalledWith('tt1375666');
     expect(result.ok).toBe(true);
     const [stored] = await store.shows.list();
     expect(stored?.imdbRating).toBe(8.9);
@@ -109,7 +109,7 @@ describe('refreshShow', () => {
       { ok: false as const, failure: 'failed' as const },
       { ok: true as const, value: { ...INCEPTION, imdbId: 'tt0903747', title: 'Breaking Bad' } },
     ]) {
-      const result = await refreshShow(store, show, vi.fn<typeof lookupShow>(async () => answer));
+      const result = await refreshShow(store, show, vi.fn<Lookup>(async () => answer));
       expect(result.ok).toBe(false);
     }
     expect(await store.shows.list()).toEqual(before);
@@ -128,14 +128,13 @@ describe('fillGenres', () => {
   it('reads each show without genres once, and saves them as a refresh would', async () => {
     await older(5);
     const { show: added } = await addShow(store, [], { ...INCEPTION, genres: ['Sci-Fi'] }, 'm1');
-    const lookup = vi.fn<typeof lookupShow>(async (imdbId) => answers(imdbId));
+    const lookup = vi.fn<Lookup>(async (imdbId) => answers(imdbId));
     const progress: number[] = [];
     const result = await fillGenres(store, await store.shows.list(), (done) => progress.push(done), lookup);
 
     expect(result).toEqual({ done: 5 });
     expect(lookup).toHaveBeenCalledTimes(5);
-    expect(lookup).not.toHaveBeenCalledWith(added.imdbId, expect.anything());
-    expect(lookup.mock.calls.every(([, fresh]) => fresh === true)).toBe(true);
+    expect(lookup).not.toHaveBeenCalledWith(added.imdbId);
     expect(progress).toEqual([1, 2, 3, 4, 5]);
     const rows = await store.shows.list();
     expect(rows.filter((row) => row.id !== added.id).every((row) => row.genres?.join() === 'Action,Comedy' && row.title.startsWith('Read'))).toBe(true);
@@ -147,11 +146,11 @@ describe('fillGenres', () => {
   it("stops at the day's limit, and the rest stay without genres", async () => {
     await older(6);
     let calls = 0;
-    const lookup = vi.fn<typeof lookupShow>(async (imdbId) => {
+    const lookup = vi.fn<Lookup>(async (imdbId) => {
       calls += 1;
       return calls <= 2 ? answers(imdbId) : { ok: false, failure: 'limit' };
     });
-    const result = await fillGenres(store, await store.shows.list(), undefined, lookup);
+    const result = await fillGenres(store, await store.shows.list(), () => undefined, lookup);
     expect(result.failure).toBe('limit');
     expect(result.done).toBe(2);
     // Three at a time: the ones already asked finish, and nothing new is asked after the limit.
@@ -161,10 +160,10 @@ describe('fillGenres', () => {
 
   it('saves an empty list for a title the service no longer has, and skips one that fails', async () => {
     await older(3);
-    const lookup = vi.fn<typeof lookupShow>(async (imdbId) =>
+    const lookup = vi.fn<Lookup>(async (imdbId) =>
       imdbId === 'tt2000000' ? { ok: false, failure: 'not-found' } : imdbId === 'tt2000001' ? { ok: false, failure: 'failed' } : answers(imdbId),
     );
-    const result = await fillGenres(store, await store.shows.list(), undefined, lookup);
+    const result = await fillGenres(store, await store.shows.list(), () => undefined, lookup);
     expect(result).toEqual({ done: 3, failure: 'failed' });
     const byId = new Map((await store.shows.list()).map((row) => [row.imdbId, row]));
     expect(byId.get('tt2000000')?.genres).toEqual([]);
@@ -175,8 +174,8 @@ describe('fillGenres', () => {
 
   it('asks nothing when every show has genres', async () => {
     await addShow(store, [], { ...INCEPTION, genres: [] }, 'm1');
-    const lookup = vi.fn<typeof lookupShow>();
-    expect(await fillGenres(store, await store.shows.list(), undefined, lookup)).toEqual({ done: 0 });
+    const lookup = vi.fn<Lookup>();
+    expect(await fillGenres(store, await store.shows.list(), () => undefined, lookup)).toEqual({ done: 0 });
     expect(lookup).not.toHaveBeenCalled();
   });
 });
@@ -197,7 +196,7 @@ describe('setTags', () => {
     tagged = await restoreShow(store, await dropShow(store, tagged));
     tagged = await toggleFavorite(store, tagged);
     expect(tagged.tags).toEqual(['Bad movie']);
-    const lookup = vi.fn<typeof lookupShow>(async () => ({ ok: true, value: { ...INCEPTION, imdbRating: 8.9 } }));
+    const lookup = vi.fn<Lookup>(async () => ({ ok: true, value: { ...INCEPTION, imdbRating: 8.9 } }));
     const refreshed = await refreshShow(store, tagged, lookup);
     expect(refreshed.ok && refreshed.show.tags).toEqual(['Bad movie']);
     expect(refreshed.ok && refreshed.show.favorite).toBe(true);

@@ -263,6 +263,8 @@ export function Search(): JSX.Element {
           </div>
           <section aria-live="polite" className={s.mobileResults}>
             {hiddenNotice}
+            {/* The rows are headed h3; the count above is not a heading. */}
+            {!empty && <h2 className="visually-hidden">{t('library.recipes')}</h2>}
             {empty ? noResults : results}
           </section>
           <Sheet

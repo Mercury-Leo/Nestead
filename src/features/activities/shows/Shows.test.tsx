@@ -13,6 +13,8 @@ import { Shows } from './Shows';
 const alex: Member = { id: 'm1', familyId: 'f-shows', name: 'Alex', color: '#4f8ef7', createdAt: '', updatedAt: '' };
 let store: DataStore;
 let unmount: (() => void) | null = null;
+/** Set by a test that signs in for real; the demo has no token. */
+let token: (() => Promise<string | null>) | undefined;
 
 async function addShows(count: number, status: (i: number) => 'to-watch' | 'dropped' = () => 'to-watch'): Promise<void> {
   for (let i = 0; i < count; i += 1) {
@@ -33,7 +35,7 @@ async function render(): Promise<HTMLElement> {
   const root = createRoot(host);
   act(() =>
     root.render(
-      <SessionContext.Provider value={{ store, me: alex, members: [alex], signOut: async () => {} }}>
+      <SessionContext.Provider value={{ store, me: alex, members: [alex], signOut: async () => {}, ...(token !== undefined ? { token } : {}) }}>
         <Shows />
       </SessionContext.Provider>,
     ),
@@ -83,6 +85,7 @@ beforeAll(async () => {
 beforeEach(() => {
   localStorage.clear();
   store = createLocalStore('f-shows');
+  token = undefined;
 });
 
 afterEach(() => {
@@ -299,6 +302,43 @@ describe('genres', () => {
     expect(asked).toEqual(['tt3000004']);
     expect(button(host, i18n.t('shows.genres.fetch'))).toBeUndefined();
     expect(cards(host).find((card) => card.textContent?.includes('Older Entry'))?.textContent).toContain('Mystery');
+  });
+
+  it("looks titles up with the member's token: for the genres, for a refresh, and to add a show", async () => {
+    await addShelf();
+    token = async () => 'tok';
+    const sent: [string, string | undefined][] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        sent.push([url.replace(/=.*/, ''), (init?.headers as Record<string, string>).authorization]);
+        return new Response(JSON.stringify({ error: 'limit' }), { status: 429 });
+      }),
+    );
+    const settle = async (calls: number): Promise<void> => {
+      for (let i = 0; i < 50 && sent.length < calls; i += 1) {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+      }
+    };
+    const host = await render();
+    await act(async () => button(host, i18n.t('shows.genres.fetch'))?.click());
+    await settle(1);
+    const toggle = cards(host)[0]?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    await act(async () => toggle?.click());
+    await act(async () => cards(host)[0]?.querySelector<HTMLButtonElement>(`button[aria-label="${i18n.t('shows.card.refresh')}"]`)?.click());
+    await settle(2);
+    await act(async () => (host.querySelector<HTMLButtonElement>(`button[aria-label="${i18n.t('shows.add')}"]`) ?? button(host, i18n.t('shows.add')))?.click());
+    const adder = sheet() as HTMLDialogElement;
+    await type(host, 'elf', adder.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement);
+    await act(async () => button(adder, i18n.t('shows.addSheet.search'))?.click());
+    await settle(3);
+    expect(sent).toEqual([
+      ['/api/shows?id', 'Bearer tok'],
+      ['/api/shows?id', 'Bearer tok'],
+      ['/api/shows?q', 'Bearer tok'],
+    ]);
   });
 
   it('says why when the lookups stop, and keeps offering the rest', async () => {

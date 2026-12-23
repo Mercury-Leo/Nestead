@@ -155,6 +155,8 @@ export function Library(): JSX.Element {
         )}
       </div>
 
+      {/* The cards are headed h3, so the list needs a heading of its own between them and the page's. */}
+      <h2 className="visually-hidden">{t('library.recipes')}</h2>
       {shown.length === 0 && kitchen.loaded ? (
         <p className={s.none}>
           <Trans i18nKey="library.noMatch" values={{ query }} />

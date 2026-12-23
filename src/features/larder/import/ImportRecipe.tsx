@@ -58,7 +58,7 @@ export default function ImportRecipe(): JSX.Element {
   const navigate = useNavigate();
   const desktop = useIsDesktop();
   // Set for real accounts only: demo mode has no AI to read with.
-  const { ai } = useSession();
+  const { ai, token } = useSession();
   const [mode, setMode] = useState<'link' | 'search' | 'text'>('link');
   const [url, setUrl] = useState('');
   const [pasted, setPasted] = useState('');
@@ -173,7 +173,7 @@ export default function ImportRecipe(): JSX.Element {
     const run = searchRun.current;
     setStatus({ kind: 'idle' });
     setSearching(true);
-    const outcome = await searchOnline(text);
+    const outcome = await searchOnline(text, token);
     const found: Results | null =
       outcome.kind === 'hits'
         ? { kind: 'web', query: text, hits: outcome.hits }

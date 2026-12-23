@@ -15,7 +15,7 @@ Home (`/`), the first screen: what needs doing, the pages this device visited la
 - The route renders Home at once, without waiting for the kitchen (`../../app/AppRoutes.tsx`); each card waits for its own rows instead. Home is imported up front, being the first screen.
 - A card shows its numbers only once its rows have `loaded`: the Board's from `useCollectionState(store.tasks)`, Lists' from `useKitchen()`. Before that it shows the page's name alone. While a first read has `failed` it says so, with Try again (`retryCollections(store.tasks)`, or the kitchen's `retry`), and never a 0 for rows it has not read.
 - Open tasks are `!task.done`, the count the sidebar shows. Due today is an open task whose `dueDate` is today; late is `isOverdue()` (`../board/recurrence.ts`). Due today and late show only when above zero.
-- Each card's link has one accessible name, "Board: 5 open, 2 due today, 1 late", made of the words it shows.
+- Each card's link is named by its own text, "Board: 5 open, 2 due today, 1 late", with the punctuation visually hidden. No `aria-label`: it would have to repeat the words on screen to match them.
 - Recently reads `navRecent` once, when Home mounts (`useRecentPages()`). `../../app/Shell.tsx` records each page visited (`useRememberPage()`, `../../app/navPrefs.ts`): a recipe counts as Library, Home never, three at most.
 - Edit bar shows on phones only (`useIsDesktop()`; from 1024px there is no bar). The tiles become toggles (`aria-pressed`, a pin mark), each saving at once through `usePins()`, so the bar under the page changes with them. The status line (`aria-live`) says how many are pinned, or that the bar is full: a fifth pin is refused, never swapped. Edit mode is local state, so leaving Home ends it.
 

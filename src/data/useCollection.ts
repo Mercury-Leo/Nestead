@@ -13,7 +13,8 @@ import type { Collection } from './types';
  * or a "not found" never flashes up before the data arrives. `failed` before
  * `loaded` means the read did not work: the screen shows `<LoadFailed>` in place
  * of Loading, whose Try again calls retryCollections(). The cache keeps
- * retrying meanwhile.
+ * retrying meanwhile. A write nobody asked for (the board's tidying) waits for
+ * `fresh`: rows on show may be older than the backend's.
  */
 export function useCollectionState<T extends Base>(collection: Collection<T>): Rows<T> {
   const cache = cacheOf(collection);
@@ -37,8 +38,11 @@ export function preloadCollection<T extends Base>(collection: Collection<T>): vo
 /** Resolves once no write is on its way to the backend, in any collection (cache.ts). */
 export { writesSettled };
 
-/** Hears each write undone for want of a connection (cache.ts onUnsaved()). */
-export { onUnsaved } from './cache';
+/**
+ * onUnsaved() hears each write that was undone, and why; quietly() is a
+ * collection whose writes it does not hear, for changes nobody asked for (cache.ts).
+ */
+export { onUnsaved, quietly } from './cache';
 
 /**
  * Reads again now those of these collections whose read failed, for a

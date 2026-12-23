@@ -89,6 +89,21 @@ describe('parseRecipeHtml', () => {
     expect(parsed?.recipe).toMatchObject({ title: 'Soup &#x110000;', ingredients: ['1 egg &#9999999;'] });
   });
 
+  it('takes the first image that is a web address, and imports without one when none is', () => {
+    const imported = (image: unknown): ReturnType<typeof parseRecipeHtml> =>
+      parseRecipeHtml(`<script type="application/ld+json">${JSON.stringify({ '@type': 'Recipe', name: 'Soup', image, recipeIngredient: ['1 egg'] })}</script>`, 'https://example.com/a/soup');
+
+    for (const bad of ['https://', 'http://[bad', 'https://my site.com/soup.jpg', '', ' ', 'data:image/gif;base64,R0lGOD', 'javascript:alert(1)', { url: 'https://' }, ['https://', '']]) {
+      const parsed = imported(bad);
+      expect(parsed?.recipe.title, JSON.stringify(bad)).toBe('Soup');
+      expect(parsed?.recipe.image, JSON.stringify(bad)).toBeUndefined();
+      expect(parsed?.report.missing).toContain('photo');
+      expect(parsed?.report.found).not.toContain('photo');
+    }
+    expect(imported(['https://', { url: '../img/soup 1.jpg' }])?.recipe.image).toBe('https://example.com/img/soup%201.jpg');
+    expect(imported('//cdn.example.com/soup.jpg')?.recipe.image).toBe('https://cdn.example.com/soup.jpg');
+  });
+
   it('returns null when there is no recipe', () => {
     expect(parseRecipeHtml('<html><body>Just a blog</body></html>', URL_)).toBeNull();
   });
@@ -115,16 +130,41 @@ describe('SSRF guard', () => {
     ['http://169.254.169.254/latest/meta-data', 'blocked'],
     ['http://[::1]/', 'blocked'],
     ['http://printer.local/', 'blocked'],
+    ['http://localhost./', 'blocked'],
+    ['http://printer.local./', 'blocked'],
+    ['http://intranet./', 'blocked'],
+    ['http://127.1/', 'blocked'],
+    ['http://0x7f.0.0.1/', 'blocked'],
+    ['http://[::]/', 'blocked'],
+    ['http://[::ffff:127.0.0.1]/', 'blocked'],
+    ['http://[::ffff:169.254.169.254]/latest/meta-data', 'blocked'],
+    ['http://[::ffff:0:10.0.0.8]/', 'blocked'],
+    ['http://[::192.168.1.1]/', 'blocked'],
+    ['http://[64:ff9b::7f00:1]/', 'blocked'],
+    ['http://[64:ff9b:1::1]/', 'blocked'],
+    ['http://[2002:7f00:1::]/', 'blocked'],
+    ['http://[2001:0:4136:e378::1]/', 'blocked'],
+    ['http://[fd00::1]/', 'blocked'],
+    ['http://[fe80::1]/', 'blocked'],
+    ['http://[febf::1]/', 'blocked'],
+    ['http://[ff02::1]/', 'blocked'],
     ['http://user:pw@example.com/', 'blocked'],
     ['https://weeknightpan.co/recipes/x', null],
+    ['https://weeknightpan.co./recipes/x', null],
     ['http://93.184.216.34/', null],
+    ['http://[2606:4700::6810:84e5]/', null],
+    ['http://[::ffff:93.184.216.34]/', null],
+    ['http://[64:ff9b::93.184.216.34]/', null],
   ])('%s -> %s', async (url, expected) => {
     expect(await checkUrl(url)).toBe(expected);
   });
 
   it('blocks names that resolve to private addresses', async () => {
     expect(await checkUrl('https://sneaky.example.com/', async () => ['10.1.2.3'])).toBe('blocked');
-    expect(await checkUrl('https://fine.example.com/', async () => ['93.184.216.34'])).toBeNull();
+    for (const address of ['::ffff:10.1.2.3', '::ffff:a01:203', 'fe80::1%eth0', '::1', 'fd12:3456::1', 'not:an:address']) {
+      expect(await checkUrl('https://sneaky.example.com/', async () => ['93.184.216.34', address]), address).toBe('blocked');
+    }
+    expect(await checkUrl('https://fine.example.com/', async () => ['93.184.216.34', '2606:4700::6810:84e5'])).toBeNull();
   });
 });
 
@@ -137,6 +177,35 @@ describe('import handler', () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { recipe: { title: string } };
     expect(body.recipe.title).toBe('Crispy Skillet Gnocchi with Cherry Tomatoes');
+  });
+
+  describe('a page not in UTF-8', () => {
+    /** Hebrew as windows-1255 and ISO-8859-8 both write it: alef to tav from 0xE0. */
+    const hebrewBytes = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(text, (char) => (char >= 'א' && char <= 'ת' ? char.charCodeAt(0) - 0x5d0 + 0xe0 : char.charCodeAt(0)));
+    const recipe = '<script type="application/ld+json">{"@type":"Recipe","name":"מרק עדשים","recipeIngredient":["2 כוסות עדשים"]}</script>';
+    const titleOf = async (body: Uint8Array<ArrayBuffer> | string, contentType: string): Promise<unknown> => {
+      const handler = createImportHandler({ fetch: async () => new Response(body, { headers: { 'content-type': contentType } }) });
+      const response = await handler(new Request(`http://app/api/import?url=${encodeURIComponent(URL_)}`));
+      return ((await response.json()) as { recipe?: { title: string } }).recipe?.title;
+    };
+
+    it('is read in the charset its header names', async () => {
+      expect(await titleOf(hebrewBytes(recipe), 'text/html; charset=windows-1255')).toBe('מרק עדשים');
+      expect(await titleOf(hebrewBytes(recipe), 'text/html;charset="ISO-8859-8-I"')).toBe('מרק עדשים');
+    });
+
+    it('is read in the charset its meta tag names when the header names none', async () => {
+      const old = '<html><head><META http-equiv="Content-Type" content="text/html; charset=windows-1255">';
+      expect(await titleOf(hebrewBytes(old + recipe), 'text/html')).toBe('מרק עדשים');
+      expect(await titleOf(hebrewBytes(`<meta charset=windows-1255>${recipe}`), 'text/html')).toBe('מרק עדשים');
+    });
+
+    it('is read as UTF-8 when that is what it is, whatever it says, and when it names no charset known', async () => {
+      expect(await titleOf(`<meta charset="windows-1255">${recipe}`, 'text/html; charset=iso-8859-1')).toBe('מרק עדשים');
+      const ascii = '<script type="application/ld+json">{"@type":"Recipe","name":"Cr\u00eape","recipeIngredient":["1 egg"]}</script><p>';
+      const broken = new Uint8Array([...new TextEncoder().encode(ascii), 0xff]);
+      expect(await titleOf(broken, 'text/html; charset=no-such-charset')).toBe('Crêpe');
+    });
   });
 
   it('re-checks every redirect', async () => {

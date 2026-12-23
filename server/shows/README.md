@@ -13,8 +13,8 @@ Movies and series for the Shows page: search by name, and one title's details. O
 | `omdb.test.ts` | The parsers on real OMDb rows; OMDb behind the handler: the requests sent, empty searches, `not-found`, no key, each OMDb error, the key never in a response, a failed request, the signal reaching `fetch`. |
 
 ## How it works
-- Production: `../../functions/api/shows.ts` is the Cloudflare Pages Function at `/api/shows`; it passes the Pages environment (the secret `OMDB_API_KEY`) to `defaultShowsProvider()`.
-- Development and `vite preview`: `../../vite.config.ts` mounts the same handler at `/api/shows`, with `.env.local` as the environment.
+- Production: `../../functions/api/shows.ts` is the Cloudflare Pages Function at `/api/shows`; it passes the Pages environment (the secret `OMDB_API_KEY`) to `defaultShowsProvider()`. Members only: `membersOnly()` (`../member/`) answers anyone else before this handler runs.
+- Development and `vite preview`: `../../vite.config.ts` mounts the same handler at `/api/shows`, with `.env.local` as the environment, behind the same door when `VITE_BACKEND` is `supabase`.
 - `?q=` (1 to 200 characters) and an optional `type=movie|series` make one search; the answer is `{ results: ShowHit[] }`, at most ten. A search that finds nothing, or too much to list, is an empty list.
 - `?id=tt…` reads one title with a short plot; the answer is `{ show: ShowDetails }`. No such movie or series (the provider answers `undefined`), or an answer about another id, is `not-found` (404).
 - Error codes map to statuses: `invalid-query` 400 (no or bad `q`, `type` or `id`, or both `q` and `id`), `not-found` 404, `limit` 429, `failed` 502 (a `ShowsProviderError('failed')`, or anything else thrown), `not-configured` 503, `timeout` 504 (8 s); other methods get 405.
@@ -37,7 +37,7 @@ The browser, the saved rows and the routes stay as they are: rows are keyed by I
 - Only `provider.ts` names the service; `functions/api/shows.ts` and `vite.config.ts` take it from there, never from `omdb.ts`.
 - The key is server-only: `OMDB_API_KEY`. A `VITE_*` name would inline it into the public bundle. OMDb takes it in the query string, so the URL sent to OMDb is never logged or returned.
 - Browser code imports only types from here (`import type`), as with `../search/`.
-- The app calls this only to search when adding a show, to read the chosen result, and when someone refreshes one show; the list reads saved rows (`../../src/features/activities/README.md`). The endpoint is public, so anyone who finds it can spend the day's requests; that stops adding shows until the service's reset, and bills nothing.
+- The app calls this only to search when adding a show, to read the chosen result, and when someone refreshes one show; the list reads saved rows (`../../src/features/activities/README.md`). The day's requests are shared by every family, so the endpoint takes members only (public until 2026-12-23); spending them stops adding shows until the service's reset, and bills nothing.
 - Answers never include a key or the service's own text: the handler sends only what a provider returns, and only the code of a `ShowsProviderError`.
 - Service text is data: the app renders titles and plots as React text, never as HTML.
 

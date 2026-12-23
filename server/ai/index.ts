@@ -6,4 +6,4 @@
  */
 
 export { MAX_TEXT, createAiHandler } from './handler';
-export type { AiError, AiLogEntry, AiOptions, AiStore, ClaimResult, QuotaScope } from './types';
+export type { AiError, AiLogEntry, AiOptions, AiStore, ClaimResult, PeekResult, QuotaScope } from './types';

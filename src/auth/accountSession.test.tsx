@@ -176,14 +176,21 @@ function SignedIn(): JSX.Element {
   );
 }
 
-/** Shows what Session.ai reaches: the account's token, once it has answered. */
+/** Shows what the session reaches: the account's token, once it has answered, for AI and for the other members-only routes. */
 function AiToken(): JSX.Element {
-  const { ai } = useSession();
+  const session = useSession();
   const [token, setToken] = useState('none yet');
+  const [same, setSame] = useState(false);
   useEffect(() => {
-    void ai?.token().then((value) => setToken(String(value)));
-  }, [ai]);
-  return <p>token: {token}</p>;
+    void session.ai?.token().then((value) => setToken(String(value)));
+    void Promise.all([session.ai?.token(), session.token?.()]).then(([ai, own]) => setSame(ai !== undefined && ai === own));
+  }, [session.ai, session.token]);
+  return (
+    <p>
+      token: {token}
+      {same && ', everywhere'}
+    </p>
+  );
 }
 
 let unmount: (() => void) | null = null;
@@ -268,7 +275,7 @@ describe('AccountSession on another backend', () => {
     const page = await render(fake.account, <AiToken />);
     await act(async () => fake.signInAs('u-sam'));
     await settle();
-    expect(page.textContent).toContain('token: token-u-sam');
+    expect(page.textContent).toContain('token: token-u-sam, everywhere');
   });
 
   it('holds a password-reset link on choosing a new password', async () => {

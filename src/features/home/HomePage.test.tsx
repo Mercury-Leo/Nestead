@@ -66,9 +66,14 @@ async function until(done: () => boolean): Promise<void> {
   expect(done()).toBe(true);
 }
 
-/** The accessible name of the Needs you card that links to `path`. */
-function card(host: HTMLElement, path: string): string | null | undefined {
-  return host.querySelector(`section[aria-labelledby="needs-title"] a[href="${path}"]`)?.getAttribute('aria-label');
+/** The accessible name of the Needs you card that links to `path`: its text, less what is hidden from screen readers. */
+function card(host: HTMLElement, path: string): string | undefined {
+  const link = host.querySelector(`section[aria-labelledby="needs-title"] a[href="${path}"]`);
+  if (link === null) return undefined;
+  expect(link.hasAttribute('aria-label')).toBe(false);
+  const copy = link.cloneNode(true) as HTMLElement;
+  for (const hidden of copy.querySelectorAll('[aria-hidden]')) hidden.remove();
+  return copy.textContent ?? '';
 }
 
 function button(host: HTMLElement, label: string): HTMLButtonElement | undefined {

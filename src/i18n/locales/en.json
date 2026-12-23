@@ -65,7 +65,8 @@
     "at": "from {{time}}",
     "yesterdayAt": "from yesterday, {{time}}",
     "on": "from {{date}}",
-    "unsaved": "Not saved: you’re offline"
+    "unsaved": "Not saved: you’re offline",
+    "refused": "Not saved: something went wrong. Try again."
   },
   "auth": {
     "signIn": {
@@ -532,6 +533,7 @@
   },
   "library": {
     "title": "Library",
+    "recipes": "Recipes",
     "importFromWeb": "Import from web",
     "addRecipe": "Add recipe",
     "empty": {
@@ -947,6 +949,7 @@
   },
   "shows": {
     "title": "Shows",
+    "list": "Movies and series",
     "add": "Add show",
     "empty": {
       "title": "No shows yet",

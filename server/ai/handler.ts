@@ -1,5 +1,6 @@
 import { checkUrl, detectEquipment, fetchPage, readCapped, siteOf } from '../import';
 import type { ImportError, ImportReport, ImportedRecipe } from '../import';
+import { bearer } from '../member/bearer';
 import { decryptKey, encryptKey, importSecret } from './crypto';
 import { callChat, chatBody, chatError, checkKey, freeModelList, isModelId } from './openrouter';
 import type { ModelChoice } from './openrouter';
@@ -23,8 +24,6 @@ const PAGE_BYTES = 5 * 1024 * 1024;
 const MAX_HTML = 1_000_000;
 const TIMEOUTS = { model: 60_000, key: 10_000, rpc: 10_000, page: 10_000 };
 const KEY_FORMAT = /^sk-or-[A-Za-z0-9_-]{20,200}$/;
-/** A Supabase access token is a JWT: letters, digits and - _ . ~ + / = only, so nothing else can reach a request header. */
-const BEARER = /^Bearer ([A-Za-z0-9._~+/=-]+)$/i;
 
 const STATUS: Record<AiError, number> = {
   unauthorized: 401,
@@ -50,11 +49,6 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
   });
-}
-
-function bearer(request: Request): string | null {
-  const match = BEARER.exec(request.headers.get('authorization') ?? '');
-  return match === null ? null : (match[1] as string);
 }
 
 /** The JSON object in the body. Over 128 KB is refused by its Content-Length, or else as soon as the bytes read pass the cap: never buffered whole. */
@@ -152,6 +146,15 @@ export function createAiHandler(options: AiOptions = {}): (request: Request) => 
     return json(extra.scope !== undefined ? { error, scope: extra.scope } : { error }, STATUS[error]);
   };
 
+  /** What the model call needs: which model, and the secret for a family's key. An error when the configuration lacks it. */
+  async function plan(read: { mode: 'free' } | { mode: 'family'; model: string | null }): Promise<{ choice: ModelChoice; secret: CryptoKey | null } | AiError> {
+    const secret = read.mode === 'family' ? await importSecret(options.keySecret) : null;
+    if (read.mode === 'family' && secret === null) return 'unavailable';
+    if (read.mode === 'free' && sharedKey === '') return 'unavailable';
+    if (read.mode === 'family' && read.model !== null) return isModelId(read.model) ? { choice: { model: read.model }, secret } : 'model-failed';
+    return freeModels.length === 0 ? 'unavailable' : { choice: { models: freeModels }, secret };
+  }
+
   async function extract(request: Request, token: string): Promise<Response> {
     const body = await readBody(request);
     if (body === 'too-large') return fail('extract', 'too-large');
@@ -173,28 +176,20 @@ export function createAiHandler(options: AiOptions = {}): (request: Request) => 
 
     const store = storeFor(token);
     if (store === null) return fail('extract', 'unavailable');
-    const claim = await store.claim();
-    if (claim === 'unauthorized' || claim.mode === 'no-family') return fail('extract', 'unauthorized');
-    if (claim.mode === 'quota-exceeded') return fail('extract', 'quota-exceeded', { scope: claim.scope });
-
-    // Everything the call needs is checked before the page is fetched.
-    const secret = claim.mode === 'family' ? await importSecret(options.keySecret) : null;
-    if (claim.mode === 'family' && secret === null) return fail('extract', 'unavailable');
-    if (claim.mode === 'free' && (sharedKey === '' || freeModels.length === 0)) return fail('extract', 'unavailable');
-    let choice: ModelChoice;
-    if (claim.mode === 'family' && claim.model !== null) {
-      if (!isModelId(claim.model)) return fail('extract', 'model-failed');
-      choice = { model: claim.model };
-    } else {
-      if (freeModels.length === 0) return fail('extract', 'unavailable');
-      choice = { models: freeModels };
-    }
 
     let text: string;
     let page: Page | undefined;
     if ('text' in input) {
       text = input.text;
     } else {
+      // The page is in hand before a read is claimed, so one that fails to load
+      // costs nothing. The look first: nobody signed out has a page fetched, and
+      // someone with no reads left hears so without waiting for it.
+      const peek = await store.peek();
+      if (peek === 'unauthorized' || peek.mode === 'no-family') return fail('extract', 'unauthorized');
+      if (peek.mode === 'quota-exceeded') return fail('extract', 'quota-exceeded', { scope: peek.scope });
+      const ready = await plan(peek);
+      if (typeof ready === 'string') return fail('extract', ready);
       const fetched = await fetchPage(input.url, { fetch: doFetch, resolveHost: options.resolveHost, timeoutMs: timeouts.page, maxBytes: PAGE_BYTES });
       if (typeof fetched === 'string') return fail('extract', fromImportError(fetched));
       const reduced = pageText(fetched.html.slice(0, MAX_HTML), fetched.url);
@@ -204,14 +199,20 @@ export function createAiHandler(options: AiOptions = {}): (request: Request) => 
       if (reduced.image !== undefined) page.image = reduced.image;
     }
 
+    const claim = await store.claim();
+    if (claim === 'unauthorized' || claim.mode === 'no-family') return fail('extract', 'unauthorized');
+    if (claim.mode === 'quota-exceeded') return fail('extract', 'quota-exceeded', { scope: claim.scope });
+    const planned = await plan(claim);
+    if (typeof planned === 'string') return fail('extract', planned);
+
     // Decrypted last, so the plaintext key lives only for the one call.
     let key = sharedKey;
     if (claim.mode === 'family') {
-      const plain = await decryptKey(claim.ciphertext, claim.familyId, secret as CryptoKey);
+      const plain = await decryptKey(claim.ciphertext, claim.familyId, planned.secret as CryptoKey);
       if (plain === null) return fail('extract', 'key-invalid');
       key = plain;
     }
-    const outcome = await callChat(key, chatBody(text, nonce(), choice), { fetch: doFetch, timeoutMs: timeouts.model });
+    const outcome = await callChat(key, chatBody(text, nonce(), planned.choice), { fetch: doFetch, timeoutMs: timeouts.model });
     if (outcome.kind !== 'content') {
       const { error, scope } = chatError(outcome, claim.mode === 'family' ? 'family' : 'free');
       return fail('extract', error, { ...(scope !== undefined ? { scope } : {}), ...(outcome.kind === 'http' ? { status: outcome.status } : {}) });

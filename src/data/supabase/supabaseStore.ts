@@ -344,7 +344,11 @@ function createPhotoStore(client: SupabaseClient, familyId: string): PhotoStore 
       const { error } = await client.storage
         .from(PHOTO_BUCKET)
         .upload(id, blob, { contentType: blob.type || 'image/jpeg', upsert: false });
-      if (error !== null) throw new Error(`photos.put: ${error.message}`);
+      if (error !== null) {
+        const text = `photos.put: ${error.message}`;
+        // storage-js's error for a request the server never answered.
+        throw error.name === 'StorageUnknownError' ? new ConnectionLost(text) : new Error(text);
+      }
       return id;
     },
 

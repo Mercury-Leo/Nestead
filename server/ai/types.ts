@@ -26,7 +26,12 @@ export type ClaimResult =
   | { mode: 'family'; familyId: string; ciphertext: string; model: string | null };
 
 /** Implements the claim and key-save routes: /api/ai/extract and /api/ai/key. */
+/** What claim() would answer now, with nothing counted and no key handed over. */
+export type PeekResult = Exclude<ClaimResult, { mode: 'family' }> | { mode: 'family'; model: string | null };
+
 export interface AiStore {
+  /** Called in /api/ai/extract before a page is fetched: whether the person may read at all, counting nothing. */
+  peek(): Promise<PeekResult | 'unauthorized'>;
   /** Called once per read in /api/ai/extract: counts a free read or hands back the family's encrypted key. */
   claim(): Promise<ClaimResult | 'unauthorized'>;
   /** Called in /api/ai/key: returns the member's family id, or null when not in a family, or 'unauthorized'. */

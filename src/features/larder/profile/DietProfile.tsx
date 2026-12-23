@@ -140,7 +140,7 @@ export function DietProfilePage(): JSX.Element {
           )}
         </section>
 
-        <aside className={s.side}>
+        <div className={s.side}>
           <section className={s.card} aria-labelledby="conflict-title">
             <h2 id="conflict-title" className={s.cardTitle}>
               {t('diet.conflictTitle')}
@@ -194,7 +194,7 @@ export function DietProfilePage(): JSX.Element {
             )}
             <p className={s.muted}>{t('diet.savedNote')}</p>
           </section>
-        </aside>
+        </div>
       </div>
     </div>
   );

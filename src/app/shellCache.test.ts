@@ -62,6 +62,8 @@ let cache: FakeCache;
 /** What the server sends for each path; a path missing here fails like a dropped connection. */
 let server: Map<string, () => Promise<Response>>;
 let fetched: string[];
+/** What the browser's own cache answers a path with, unless the worker asks past it (`cache: 'reload'`). */
+let browserKept: Map<string, () => Response>;
 let deps: ShellDeps;
 
 function serve(path: string, respond: () => Promise<Response>): void {
@@ -103,11 +105,14 @@ beforeEach(() => {
   cache = new FakeCache();
   server = new Map();
   fetched = [];
+  browserKept = new Map();
   deps = {
     caches: { open: async () => cache } as unknown as CacheStorage,
-    fetch: (input) => {
+    fetch: (input, init) => {
       const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, ORIGIN).pathname;
       fetched.push(path);
+      const stale = init?.cache === 'reload' ? undefined : browserKept.get(path);
+      if (stale !== undefined) return Promise.resolve(stale());
       const respond = server.get(path);
       return respond === undefined ? Promise.reject(new TypeError('Failed to fetch')) : respond();
     },
@@ -251,6 +256,62 @@ describe('keeping the whole build', () => {
     await opening.finished;
     expect(cache.kept()).not.toContain('/assets/Shows-v1.js');
     expect(cache.kept()).toContain('/assets/Shows-v2.js');
+  });
+});
+
+// Until 2026-12-23 a path under /assets/ with no file answered with the app's
+// page: a 200 the browser kept for a year, and the worker kept as the script.
+describe('a page sent in place of a build file', () => {
+  const shows = '/assets/Shows-v1.js';
+
+  it('is never kept', async () => {
+    serveBuild('v1', [shows]);
+    serve(shows, async () => html(page('v1')));
+
+    await (await refreshShell(deps)).rest;
+    expect(cache.kept()).toEqual(['/', '/assets/index-v1.css', '/assets/index-v1.js', '/assets/react-same.js']);
+  });
+
+  it('does not count as a start file, so the copy that works stays', async () => {
+    await keepBuild('v1');
+    serveBuild('v2');
+    serve('/assets/index-v2.js', async () => html(page('v2')));
+
+    const opening = openPage(launch(), deps);
+    expect(await (await opening.response).text()).toBe(page('v1'));
+    await opening.finished;
+    expect(await cache.keptPage()).toBe(page('v1'));
+  });
+
+  it("is asked for again past the browser's own cache, which may hold it for a year", async () => {
+    serveBuild('v1', [shows]);
+    browserKept.set(shows, () => html(page('v1')));
+    browserKept.set('/assets/index-v1.js', () => html(page('v1')));
+
+    await (await refreshShell(deps)).rest;
+    expect(await (await cache.match(shows))?.text()).toBe(`/* ${shows} */`);
+    expect(await (await cache.match('/assets/index-v1.js'))?.text()).toBe('/* /assets/index-v1.js */');
+
+    cache.entries.delete(shows);
+    expect(await (await buildFile(new Request(ORIGIN + shows), deps)).text()).toBe(`/* ${shows} */`);
+  });
+
+  it('is replaced where an earlier worker kept it, and not served meanwhile', async () => {
+    await keepBuild('v1', [shows]);
+    for (const path of [shows, '/assets/index-v1.js']) await cache.put(path, html(page('v1')));
+
+    expect(await (await buildFile(new Request(ORIGIN + shows), deps)).text()).toBe(`/* ${shows} */`);
+
+    const opening = openPage(launch(), deps);
+    await opening.response;
+    await opening.finished;
+    expect(await (await cache.match(shows))?.text()).toBe(`/* ${shows} */`);
+    expect(await (await cache.match('/assets/index-v1.js'))?.text()).toBe('/* /assets/index-v1.js */');
+  });
+
+  it('gives the page the 404 when the file is really gone', async () => {
+    serve(shows, async () => html('<title>Not found</title>', 404));
+    expect((await buildFile(new Request(ORIGIN + shows), deps)).status).toBe(404);
   });
 });
 

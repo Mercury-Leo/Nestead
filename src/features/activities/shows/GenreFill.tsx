@@ -5,6 +5,7 @@ import { useSession } from '../../../auth/session';
 import { Button } from '../../../components/ui';
 import type { Show } from '../../../domain/types';
 import { fillGenres } from './actions';
+import { lookupShow } from './client';
 import type { ShowsFailure } from './client';
 import { failureKey } from './ShowCard';
 import s from './GenreFill.module.css';
@@ -18,7 +19,7 @@ import s from './GenreFill.module.css';
  */
 export function GenreFill({ shows, missing }: { shows: readonly Show[]; missing: number }): JSX.Element | null {
   const { t } = useTranslation();
-  const { store } = useSession();
+  const { store, token } = useSession();
   const [run, setRun] = useState<{ done: number; total: number } | null>(null);
   const [failure, setFailure] = useState<ShowsFailure | null>(null);
   if (missing === 0 && run === null) return null;
@@ -28,7 +29,12 @@ export function GenreFill({ shows, missing }: { shows: readonly Show[]; missing:
     setFailure(null);
     setRun({ done: 0, total });
     try {
-      const result = await fillGenres(store, shows, (done) => setRun({ done, total }));
+      const result = await fillGenres(
+        store,
+        shows,
+        (done) => setRun({ done, total }),
+        (imdbId) => lookupShow(imdbId, true, token),
+      );
       if (result.failure !== undefined) setFailure(result.failure);
     } catch {
       setFailure('failed');

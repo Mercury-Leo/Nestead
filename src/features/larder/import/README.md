@@ -6,7 +6,7 @@ Bring in a recipe from a link, an online search or pasted text (`/import`), chec
 | --- | --- |
 | `ImportRecipe.tsx` (+ `ImportRecipe.test.tsx`, `ImportRecipe.module.css`, also used by `PreviewCard.tsx` and `WebResults.tsx`) | Paste a link, search online or, for a real account, paste text for AI to read; results and the preview (default export). |
 | `WebResults.tsx` | "Search online" hits: title, site and, where found, a picture; choosing one imports it. |
-| `webSearch.ts` (+ `webSearch.test.ts`) | `searchOnline()`: asks `/api/search` and sorts the answer into hits, unavailable or failed. |
+| `webSearch.ts` (+ `webSearch.test.ts`) | `searchOnline(query, token)`: asks `/api/search`, as the member (`session.token`), and sorts the answer into hits, unavailable or failed. |
 | `PreviewCard.tsx` | The recipe against the diet profile, fixes for flagged lines, tags; Save, or "Edit before saving". |
 | `imported.ts` (+ `imported.test.ts`) | `fromImported()`, `applyFixes()`, `whatWeRead()`, `mostlyUnrecognised()`, `suggestedTags()`. |
 

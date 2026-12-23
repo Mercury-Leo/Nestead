@@ -4,7 +4,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionContext } from '../../auth/session';
 import type { Session } from '../../auth/session';
+import { onUnsaved, withCache } from '../../data/cache';
 import { createLocalStore, readDevicePreference, writeDevicePreference, writePreference } from '../../data/local/localStore';
+import { memoryCopies } from '../../data/offline/memoryCopy';
+import { ConnectionLost } from '../../data/types';
 import type { DataStore } from '../../data/types';
 import type { BoardColumn, Member, NewRow, Task } from '../../domain/types';
 import { LocaleProvider, i18n } from '../../i18n';
@@ -234,12 +237,21 @@ describe('the Done fold', () => {
   it('reports a failed tidy on open with a warning, not an unhandled rejection', async () => {
     await addTask({ title: 'Parcel', done: true, doneAt: ago(8 * 24 * 60) });
     const offline = new Error('offline');
-    vi.spyOn(store.tasks, 'remove').mockRejectedValue(offline);
+    const remove = vi.spyOn(store.tasks, 'remove').mockRejectedValue(offline);
+    store = withCache(store);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    // Nobody asked for the change, so nobody is told it was "Not saved".
+    const unsaved = vi.fn();
+    const stop = onUnsaved(unsaved);
 
     await render();
 
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.any(String), offline));
+    stop();
+    expect(unsaved).not.toHaveBeenCalled();
+    // And not tried again and again: the next open does that.
+    await flush();
+    expect(remove).toHaveBeenCalledTimes(1);
     expect(await store.tasks.list()).toHaveLength(1);
   });
 
@@ -252,6 +264,139 @@ describe('the Done fold', () => {
 
     expect(toggle(host)?.textContent).toBe(i18n.t('board.done.toggle', { count: 1 }));
     expect(titles(host, '.done-fold')).toEqual(['Parcel']);
+  });
+});
+
+// The board deletes and unticks on its own, so it may only judge rows the
+// backend has just answered with, never older ones it is showing meanwhile.
+describe('tidying on open', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const daysAgo = (days: number): string => new Date(Date.now() - days * DAY).toISOString();
+  const weekly = { recurEveryDays: 7, recurFrom: '2026-01-05', dueDate: '2026-01-05' };
+
+  /** The backend, whose reads of the tasks wait until the test lets them land or fail. */
+  function heldReads(backend: DataStore) {
+    const reads: Array<{ land: () => void; fail: () => void }> = [];
+    const settle = async (how: 'land' | 'fail'): Promise<void> => {
+      await act(async () => {
+        for (const read of reads.splice(0)) read[how]();
+      });
+      await flush();
+      await flush();
+    };
+    const remove = vi.fn((id: string) => backend.tasks.remove(id));
+    const update = vi.fn((id: string, patch: Partial<NewRow<Task>>) => backend.tasks.update(id, patch));
+    const slow: DataStore = {
+      ...backend,
+      tasks: {
+        list: () =>
+          new Promise<void>((resolve, reject) => {
+            reads.push({ land: resolve, fail: () => reject(new ConnectionLost('offline')) });
+          }).then(() => backend.tasks.list()),
+        create: (row) => backend.tasks.create(row),
+        update,
+        remove,
+        subscribe: (listener) => backend.tasks.subscribe(listener),
+      },
+    };
+    return { slow, remove, update, land: () => settle('land'), fail: () => settle('fail') };
+  }
+
+  /** This device's copy, holding `task` as it was three days ago. */
+  async function copyWith(task: Task) {
+    const copy = await memoryCopies().open('u-dana');
+    const readAt = Date.now() - 3 * DAY;
+    await copy.saveRows('f-test', 'tasks', { rows: [task], readAt, newest: task.updatedAt });
+    await copy.saveRows('f-test', 'columns', { rows: [house], readAt, newest: house.updatedAt });
+    return copy;
+  }
+
+  it('keeps a task reopened elsewhere, though the saved copy has it done long ago', async () => {
+    const backend = store;
+    const saved = await addTask({ title: 'Parcel', done: true, doneAt: daysAgo(9) });
+    await backend.tasks.update(saved.id, { done: false, doneAt: undefined });
+    const { slow, remove, land } = heldReads(backend);
+    store = withCache(slow, await copyWith(saved));
+
+    const host = await render();
+    expect(toggle(host)).not.toBeNull(); // the saved rows are on show
+    expect(remove).not.toHaveBeenCalled();
+
+    await land();
+    expect(remove).not.toHaveBeenCalled();
+    expect(tick(host, 'Parcel')?.getAttribute('aria-checked')).toBe('false');
+    expect(await backend.tasks.list()).toMatchObject([{ title: 'Parcel', done: false }]);
+  });
+
+  it('keeps a repeat ticked today, though the saved copy has it due to come back', async () => {
+    const backend = store;
+    const saved = await addTask({ ...weekly, done: true, doneAt: daysAgo(30) });
+    await backend.tasks.update(saved.id, { doneAt: daysAgo(0), completionId: 'today' });
+    const { slow, update, land } = heldReads(backend);
+    store = withCache(slow, await copyWith(saved));
+
+    await render();
+    await land();
+
+    expect(update).not.toHaveBeenCalled();
+    expect(await backend.tasks.list()).toMatchObject([{ done: true, completionId: 'today' }]);
+  });
+
+  it('tidies once the read lands, even when it finds just what the saved copy had', async () => {
+    const backend = store;
+    const parcel = await addTask({ title: 'Parcel', done: true, doneAt: daysAgo(9) });
+    const { slow, remove, land } = heldReads(backend);
+    store = withCache(slow, await copyWith(parcel));
+
+    await render();
+    expect(remove).not.toHaveBeenCalled();
+    await land();
+
+    expect(remove).toHaveBeenCalledWith(parcel.id);
+  });
+
+  it('waits for a new read when the tab kept old rows from an earlier visit to the board', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const backend = store;
+      const parcel = await addTask({ title: 'Parcel', done: true, doneAt: daysAgo(6.5) });
+      const { slow, remove, land } = heldReads(backend);
+      store = withCache(slow);
+      await render();
+      await land();
+      expect(remove).not.toHaveBeenCalled(); // not a week old yet
+
+      // Off to another page for a day, while somebody reopens the task.
+      unmount?.();
+      unmount = null;
+      vi.advanceTimersByTime(DAY);
+      await backend.tasks.update(parcel.id, { done: false, doneAt: undefined });
+
+      const host = await render();
+      expect(remove).not.toHaveBeenCalled();
+      await land();
+      expect(remove).not.toHaveBeenCalled();
+      expect(tick(host, 'Parcel')?.getAttribute('aria-checked')).toBe('false');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('writes nothing while offline, so no "Not saved" for a change nobody made', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const unsaved = vi.fn();
+    const stop = onUnsaved(unsaved);
+    const parcel = await addTask({ title: 'Parcel', done: true, doneAt: daysAgo(9) });
+    const { slow, remove, fail } = heldReads(store);
+    remove.mockRejectedValueOnce(new ConnectionLost('offline'));
+    store = withCache(slow, await copyWith(parcel));
+
+    await render();
+    await fail();
+    stop();
+
+    expect(remove).not.toHaveBeenCalled();
+    expect(unsaved).not.toHaveBeenCalled();
   });
 });
 

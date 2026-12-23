@@ -172,11 +172,14 @@ function Cook({ recipe }: { recipe: AnyRecipe }): JSX.Element {
           )}
           <div className={s.headerCentre}>
             {desktop ? (
-              <span className={s.recipeTitle} dir="auto">
+              <h1 className={s.recipeTitle} dir="auto">
                 {recipe.title}
-              </span>
+              </h1>
             ) : (
               <>
+                <h1 className="visually-hidden" dir="auto">
+                  {recipe.title}
+                </h1>
                 <span className={s.stepOf}>
                   <Trans i18nKey="cook.stepOf" values={{ step: index + 1, total: recipe.steps.length }} components={{ of: <span className={s.of} /> }} />
                 </span>

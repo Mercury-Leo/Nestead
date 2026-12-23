@@ -1,0 +1,17 @@
+<!doctype html>
+<!--
+  What Cloudflare Pages answers for a path under /assets/ that has no file: a
+  404 nobody keeps (no-store). Without this it answers with index.html and a
+  200, which /assets/*'s year-long Cache-Control (../_headers) would keep in
+  place of the script. Never add a 404.html at the top of public/: Pages would
+  then stop answering the app's own pages (/board, /lists) with index.html.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Not found</title>
+  </head>
+  <body>
+    <p>There is no such file.</p>
+  </body>
+</html>

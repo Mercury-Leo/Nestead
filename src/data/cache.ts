@@ -6,7 +6,7 @@ import { noSavedCopy } from './offline/savedCopy';
 import type { CollectionName, SavedCopy } from './offline/savedCopy';
 import { AWAY_MS, onComeBack, retryDelay } from './retry';
 import { ConnectionLost } from './types';
-import type { ChangeListener, Collection, DataStore, Unsubscribe } from './types';
+import type { ChangeListener, Collection, DataStore, PhotoStore, Unsubscribe } from './types';
 
 /**
  * An in-memory copy of each collection, shared by every screen, with writes
@@ -58,6 +58,14 @@ export interface Rows<T> {
    * landed in this tab.
    */
   savedAt: number | null;
+  /**
+   * A read has landed and the collection has been followed since. False for
+   * saved rows, for rows kept from before it was closed or the tab was away
+   * until the next read lands, and after a failed read. Rows that are not
+   * fresh are fine to show, but nothing may write on its own because of them:
+   * somebody may have changed them meanwhile.
+   */
+  fresh: boolean;
 }
 
 /**
@@ -129,17 +137,26 @@ export function onShowingSaved(listener: () => void): () => void {
   };
 }
 
-const unsavedListeners = new Set<() => void>();
+/** Why a write was undone: it never reached the backend (ConnectionLost), or the backend turned it down. */
+export type UnsavedReason = 'offline' | 'refused';
+
+const unsavedListeners = new Set<(why: UnsavedReason) => void>();
 
 /**
- * Calls `listener` whenever a write is undone because the connection was lost
- * (ConnectionLost), not refused: the shell says "Not saved" (../app/UnsavedToast.tsx).
+ * Calls `listener` whenever a write is undone, bar those made quietly(): the
+ * shell says "Not saved" (../app/UnsavedToast.tsx), so no screen has to for a
+ * change that would otherwise just go back to how it was.
  */
-export function onUnsaved(listener: () => void): () => void {
+export function onUnsaved(listener: (why: UnsavedReason) => void): () => void {
   unsavedListeners.add(listener);
   return () => {
     unsavedListeners.delete(listener);
   };
+}
+
+function tellUnsaved(error: unknown): void {
+  const why: UnsavedReason = error instanceof ConnectionLost ? 'offline' : 'refused';
+  for (const listener of [...unsavedListeners]) listener(why);
 }
 
 /**
@@ -194,12 +211,14 @@ export class CachedCollection<T extends Base> implements Collection<T> {
   private base: T[] = [];
   private loaded = false;
   private failed = false;
+  /** See Rows.fresh. */
+  private fresh = false;
   /** Failed reads in a row, which set the wait before the next. */
   private failures = 0;
   private retrying: ReturnType<typeof setTimeout> | null = null;
   /** Writes still in flight, applied over base in the order they were made. */
   private readonly edits = new Set<Edit<T>>();
-  private snapshot: Rows<T> = { rows: [], loaded: false, failed: false, savedAt: null };
+  private snapshot: Rows<T> = { rows: [], loaded: false, failed: false, savedAt: null, fresh: false };
 
   private readonly listeners = new Set<ChangeListener>();
   private stopSource: Unsubscribe | null = null;
@@ -258,7 +277,12 @@ export class CachedCollection<T extends Base> implements Collection<T> {
 
   /** Reads again now, keeping the rows on screen until the new ones land. */
   readonly refresh = (): void => {
-    if (this.stopSource !== null) this.read();
+    if (this.stopSource === null) return;
+    if (this.fresh) {
+      this.fresh = false;
+      this.emit();
+    }
+    this.read();
   };
 
   readonly subscribe = (onChange: ChangeListener): Unsubscribe => {
@@ -273,21 +297,23 @@ export class CachedCollection<T extends Base> implements Collection<T> {
     return this.source.list();
   }
 
-  async create(row: NewRow<T>): Promise<T> {
-    return this.write(null, () => this.source.create(row), (created) => (rows) => upsert(rows, created));
+  // `quiet` is for quietly(), below: an undone write tells nobody but its caller.
+  async create(row: NewRow<T>, quiet = false): Promise<T> {
+    return this.write(null, () => this.source.create(row), (created) => (rows) => upsert(rows, created), quiet);
   }
 
-  async update(id: string, patch: Partial<NewRow<T>>): Promise<T> {
+  async update(id: string, patch: Partial<NewRow<T>>, quiet = false): Promise<T> {
     return this.write(
       (rows) => rows.map((row) => (row.id === id ? merge(row, patch) : row)),
       () => this.source.update(id, patch),
       (updated) => (rows) => upsert(rows, updated),
+      quiet,
     );
   }
 
-  async remove(id: string): Promise<void> {
+  async remove(id: string, quiet = false): Promise<void> {
     const drop: Edit<T> = (rows) => rows.filter((row) => row.id !== id);
-    return this.write(drop, () => this.source.remove(id), () => drop);
+    return this.write(drop, () => this.source.remove(id), () => drop, quiet);
   }
 
   /**
@@ -295,7 +321,7 @@ export class CachedCollection<T extends Base> implements Collection<T> {
    * into base. If the write fails the edit is dropped, which puts the rows back,
    * and the error goes to the caller as before.
    */
-  private async write<R>(edit: Edit<T> | null, run: () => Promise<R>, settle: (result: R) => Edit<T>): Promise<R> {
+  private async write<R>(edit: Edit<T> | null, run: () => Promise<R>, settle: (result: R) => Edit<T>, quiet: boolean): Promise<R> {
     if (edit !== null) {
       this.edits.add(edit);
       this.emit();
@@ -312,8 +338,8 @@ export class CachedCollection<T extends Base> implements Collection<T> {
       else this.keeper?.save(this.base, this.baseReadAt);
       return result;
     } catch (error) {
-      // The finally below undoes it on screen; say why when it was the network.
-      if (error instanceof ConnectionLost) for (const listener of [...unsavedListeners]) listener();
+      // The finally below undoes it on screen; say so.
+      if (!quiet) tellUnsaved(error);
       throw error;
     } finally {
       if (edit !== null) this.edits.delete(edit);
@@ -348,7 +374,10 @@ export class CachedCollection<T extends Base> implements Collection<T> {
         this.cancelRetry();
         open.delete(this);
         failing.delete(this);
-        updateSavedSince();
+        // Changes go unheard from here, so whoever opens it next must not
+        // take these rows for fresh.
+        this.fresh = false;
+        this.emit();
       }
     }, LINGER_MS);
   }
@@ -371,16 +400,19 @@ export class CachedCollection<T extends Base> implements Collection<T> {
           const changed = !this.loaded || !sameRows(this.base, rows);
           const recovered = this.failed;
           const wasSaved = this.savedAt !== null;
+          // With another read queued, something changed since this one began.
+          const freshens = !this.fresh && this.stopSource !== null && !this.readAgain;
           this.loaded = true;
           this.failed = false;
           this.savedAt = null;
+          if (freshens) this.fresh = true;
           this.landedBeforeLoad = [];
           this.failures = 0;
           failing.delete(this);
           if (changed) this.base = rows;
           this.baseReadAt = Date.now();
           this.keeper?.save(this.base, this.baseReadAt);
-          if (changed || recovered || wasSaved) this.emit();
+          if (changed || recovered || wasSaved || freshens) this.emit();
         },
         (error: unknown) => {
           // A failed read leaves what we had, and is not loaded: an empty
@@ -389,6 +421,7 @@ export class CachedCollection<T extends Base> implements Collection<T> {
           this.failures += 1;
           if (!this.failed) {
             this.failed = true;
+            this.fresh = false;
             this.emit();
           }
           this.retryLater();
@@ -482,7 +515,7 @@ export class CachedCollection<T extends Base> implements Collection<T> {
   private emit(): void {
     let rows = this.base;
     for (const edit of this.edits) rows = edit(rows);
-    this.snapshot = { rows, loaded: this.loaded, failed: this.failed, savedAt: this.savedAt };
+    this.snapshot = { rows, loaded: this.loaded, failed: this.failed, savedAt: this.savedAt, fresh: this.fresh };
     for (const listener of [...this.listeners]) listener();
     updateSavedSince();
   }
@@ -500,6 +533,34 @@ export function cacheOf<T extends Base>(collection: Collection<T>): CachedCollec
     adopted.set(collection as Collection<Base>, cache as unknown as CachedCollection<Base>);
   }
   return cache;
+}
+
+/**
+ * The same collection, for writes the app makes by itself (the board's
+ * tidying): one that fails tells onUnsaved() nothing, since "Not saved" would
+ * be about a change nobody made. The caller still gets the error.
+ */
+export function quietly<T extends Base>(collection: Collection<T>): Collection<T> {
+  const cache = cacheOf(collection);
+  return {
+    list: () => cache.list(),
+    create: (row) => cache.create(row, true),
+    update: (id, patch) => cache.update(id, patch, true),
+    remove: (id) => cache.remove(id, true),
+    subscribe: cache.subscribe,
+  };
+}
+
+/** Photos are not rows and skip the cache, so one that cannot be saved says so here. */
+function tellingPhotos(photos: PhotoStore): PhotoStore {
+  return {
+    ...photos,
+    put: (blob) =>
+      photos.put(blob).catch((error: unknown) => {
+        tellUnsaved(error);
+        throw error;
+      }),
+  };
 }
 
 /**
@@ -525,7 +586,7 @@ export function withCache(store: DataStore, copy: SavedCopy | null = null): Data
     listGroups: cached(store.listGroups, 'listGroups'),
     shows: cached(store.shows, 'shows'),
     addresses: cached(store.addresses, 'addresses'),
-    photos: kept === null ? store.photos : withKeptPhotos(store.photos, kept),
+    photos: tellingPhotos(kept === null ? store.photos : withKeptPhotos(store.photos, kept)),
   };
 }
 

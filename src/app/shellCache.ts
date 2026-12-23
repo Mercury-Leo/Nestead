@@ -4,7 +4,7 @@
  * SHELL_WAIT_MS.
  *
  * Every page of the app is the same index.html (Cloudflare Pages sends it for
- * any path it has no file for), and the page only starts once its script,
+ * any path it has no file for, bar /assets/: public/assets/404.html), and the page only starts once its script,
  * stylesheet and preloaded chunks have arrived. Before the worker, every
  * launch fetched the page again, and a connection that hung rather than
  * failed (a phone just unlocked, Wi-Fi handing over to mobile data) left the
@@ -40,7 +40,7 @@ export const SHELL_WAIT_MS = 4_000;
 
 export interface ShellDeps {
   caches: CacheStorage;
-  fetch: (input: RequestInfo | URL) => Promise<Response>;
+  fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** Resolves after `ms`. */
   wait: (ms: number) => Promise<void>;
 }
@@ -84,6 +84,34 @@ export function buildFiles(html: string): string[] {
   }
 }
 
+/**
+ * Whether the server sent the build file asked for. No build file is HTML: a
+ * page in its place means there is no such file (or no real connection, as on
+ * Wi-Fi that wants a sign-in), and kept as a script it would break the app
+ * for as long as it was kept.
+ */
+function isFile(response: Response): boolean {
+  return response.ok && !(response.headers.get('content-type') ?? '').includes('text/html');
+}
+
+/** The kept copy of a build file, unless a worker from before isFile() kept a page in its place. */
+async function keptFile(input: RequestInfo, cache: Cache, options?: CacheQueryOptions): Promise<Response | undefined> {
+  const kept = await cache.match(input, options);
+  return kept !== undefined && isFile(kept) ? kept : undefined;
+}
+
+/**
+ * A build file from the network. A wrong answer may be the browser's own copy
+ * rather than the server's: until 2026-12-23 Pages answered a missing file
+ * with index.html, to be kept for a year. So that is asked for once more, past
+ * the browser's cache, which the new answer replaces.
+ */
+async function fetchFile(input: Request | string, deps: ShellDeps): Promise<Response> {
+  const response = await deps.fetch(input);
+  if (isFile(response)) return response;
+  return deps.fetch(typeof input === 'string' ? input : input.url, { cache: 'reload' });
+}
+
 interface Kept {
   /** The page to open. */
   response: Response;
@@ -111,10 +139,10 @@ async function sweep(wanted: Set<string>, cache: Cache): Promise<void> {
 async function keepRest(files: string[], cache: Cache, deps: ShellDeps): Promise<void> {
   for (const file of files) {
     try {
-      if ((await cache.match(file)) !== undefined) continue;
+      if ((await keptFile(file, cache)) !== undefined) continue;
       const late = deps.wait(REST_FILE_MS).then(() => 'late' as const);
-      const store = deps.fetch(file).then(async (fetched) => {
-        if (fetched.ok) await cache.put(file, fetched);
+      const store = fetchFile(file, deps).then(async (fetched) => {
+        if (isFile(fetched)) await cache.put(file, fetched);
         return 'done' as const;
       });
       store.catch(() => undefined);
@@ -141,9 +169,9 @@ async function keep(response: Response, cache: Cache, deps: ShellDeps): Promise<
 
   await Promise.all(
     files.map(async (file) => {
-      if ((await cache.match(file)) !== undefined) return;
-      const fetched = await deps.fetch(file);
-      if (!fetched.ok) throw new Error(`Could not fetch ${file}: ${fetched.status}`);
+      if ((await keptFile(file, cache)) !== undefined) return;
+      const fetched = await fetchFile(file, deps);
+      if (!isFile(fetched)) throw new Error(`Could not fetch ${file}: ${fetched.status} ${fetched.headers.get('content-type') ?? ''}`);
       await cache.put(file, fetched);
     }),
   );
@@ -201,7 +229,7 @@ export async function refreshShell(deps: ShellDeps): Promise<{ rest: Promise<voi
 export async function buildFile(request: Request, deps: ShellDeps): Promise<Response> {
   const kept = await deps.caches
     .open(SHELL_CACHE)
-    .then((cache) => cache.match(request, { ignoreVary: true }))
+    .then((cache) => keptFile(request, cache, { ignoreVary: true }))
     .catch(() => undefined);
-  return kept ?? deps.fetch(request);
+  return kept ?? fetchFile(request, deps);
 }

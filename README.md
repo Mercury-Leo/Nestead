@@ -109,7 +109,7 @@ like Tavily's; a free key allows 1,000 requests a day.
 | Auth            | Supabase Auth, one account per person, family join code |
 | Auth (demo)     | None: pick a member, per tab       |
 | Text            | i18next: English, Hebrew           |
-| Hosting         | Cloudflare Pages, plus Pages Functions for `/api/import`, `/api/search` and `/api/places` |
+| Hosting         | Cloudflare Pages, plus Pages Functions for `/api/import`, `/api/search`, `/api/shows`, `/api/places` and `/api/ai` |
 
 Runtime dependencies: `react`, `react-dom`, `@supabase/supabase-js`,
 `react-router-dom` (routes), `i18next` and `react-i18next` (translations),
@@ -167,6 +167,7 @@ server/shows/                Shows API: search and one title's details (OMDb tod
 functions/api/shows.ts       The same, as a Cloudflare Pages Function.
 server/places/               Address suggestions, behind a swappable provider.
 functions/api/places.ts      The same, as a Cloudflare Pages Function.
+server/member/               Lets only signed-in members use Search and Shows.
 supabase/schema.sql          Postgres schema; migrations/ for existing projects.
 docs/ARCHITECTURE.md         The long version, including the Supabase backend.
 docs/LARDER.md               The kitchen: design notes, decisions, deviations.
@@ -174,7 +175,7 @@ CLAUDE.md                    The short guide for working in this repo.
 ```
 
 Each folder under `src/` (except `hooks/` and `styles/`), plus `server/import/`,
-`server/search/`, `server/shows/` and `supabase/`, has a `README.md` with its files, how it works and its rules;
+`server/search/`, `server/shows/`, `server/places/`, `server/ai/`, `server/member/` and `supabase/`, has a `README.md` with its files, how it works and its rules;
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) links them all.
 
 ## Writing a feature
@@ -215,7 +216,8 @@ key must never appear in this repo.
 In production, online recipe search reads `TAVILY_API_KEY` as a secret on the
 Cloudflare Pages project (Settings → Variables and Secrets, or
 `npx wrangler pages secret put TAVILY_API_KEY --project-name nestead`), not
-from the build.
+from the build. Search and Shows also need the plain variables `SUPABASE_URL` and
+`SUPABASE_ANON_KEY` there, to check that whoever asks is a member.
 
 ## Known limits
 

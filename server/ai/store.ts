@@ -1,4 +1,4 @@
-import type { AiStore, ClaimResult } from './types';
+import type { AiStore, ClaimResult, PeekResult } from './types';
 
 /**
  * The family's AI settings and the free-read counter, through the database
@@ -31,6 +31,19 @@ export function toClaim(body: unknown): ClaimResult {
     }
   }
   throw new StoreError('claim_ai_request: unexpected answer');
+}
+
+/** family_ai_status() as the claim it foretells. A person's own allowance is named before the app's, as the claim does. */
+export function toPeek(body: unknown): PeekResult {
+  if (typeof body === 'object' && body !== null) {
+    const row = body as Record<string, unknown>;
+    if (row.has_key === true && (row.model === null || typeof row.model === 'string')) return { mode: 'family', model: row.model };
+    if (row.has_key === false && typeof row.free_used === 'number' && typeof row.free_limit === 'number' && typeof row.free_left === 'number') {
+      if (row.free_left > 0) return { mode: 'free' };
+      return { mode: 'quota-exceeded', scope: row.free_used >= row.free_limit ? 'user' : 'app' };
+    }
+  }
+  throw new StoreError('family_ai_status: unexpected answer');
 }
 
 export function postgrestStore(options: PostgrestOptions): AiStore {
@@ -70,6 +83,14 @@ export function postgrestStore(options: PostgrestOptions): AiStore {
   };
 
   return {
+    async peek() {
+      const { status, body } = await rpc('family_ai_status');
+      if (status === 401) return 'unauthorized';
+      // The function raises an exception for someone in no family (P0001), which PostgREST answers with 400.
+      if (status === 400 && (body as { code?: unknown } | null)?.code === 'P0001') return { mode: 'no-family' };
+      ok('family_ai_status', status);
+      return toPeek(body);
+    },
     async claim() {
       const { status, body } = await rpc('claim_ai_request');
       if (status === 401) return 'unauthorized';

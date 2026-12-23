@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useSession } from '../../auth/session';
 import { useIsNarrow } from '../../hooks/useIsNarrow';
 import { readPreference, writePreference } from '../../data/local/localStore';
-import { useCollection } from '../../data/useCollection';
+import { quietly, useCollection, useCollectionState } from '../../data/useCollection';
 import { comparePosition } from '../../domain/position';
 import type { Task } from '../../domain/types';
 import { autoClear, endPosition, placeTask, reviveRecurring } from './actions';
@@ -36,7 +36,7 @@ export function Board({ highlightId }: { highlightId?: string } = {}): JSX.Eleme
   const { t } = useTranslation();
   const { store, members, me } = useSession();
   const columns = useCollection(store.columns);
-  const tasks = useCollection(store.tasks);
+  const { rows: tasks, fresh } = useCollectionState(store.tasks);
   const narrow = useIsNarrow();
 
   const [newColumn, setNewColumn] = useState('');
@@ -61,18 +61,29 @@ export function Board({ highlightId }: { highlightId?: string } = {}): JSX.Eleme
   // one-offs over a week old are cleared, when the app is opened: there is no
   // server to do either while nobody is looking. The ref stops a second pass
   // running while the first one's writes are still landing: both, even when
-  // one fails, and a failure is only reported, since the next open tries again.
-  const tidying = useRef(false);
+  // one fails. A failure is only reported, and nothing more is tried until the
+  // rows are next read afresh (the board opened again, the tab back after a
+  // while): the undone write changes `tasks`, and would set off the next pass.
+  // Only fresh rows are judged: this device's saved copy, or rows kept from an
+  // earlier visit, may show as done a task somebody has reopened or ticked anew.
+  const tidy = useRef<'ready' | 'running' | 'failed'>('ready');
   useEffect(() => {
-    if (tidying.current || tasks.length === 0) return;
-    tidying.current = true;
-    void Promise.allSettled([reviveRecurring(store, tasks), autoClear(store, tasks)]).then((results) => {
+    if (!fresh) {
+      if (tidy.current === 'failed') tidy.current = 'ready';
+      return;
+    }
+    if (tidy.current !== 'ready' || tasks.length === 0) return;
+    tidy.current = 'running';
+    const quiet = { ...store, tasks: quietly(store.tasks) };
+    void Promise.allSettled([reviveRecurring(quiet, tasks), autoClear(quiet, tasks)]).then((results) => {
+      tidy.current = 'ready';
       for (const result of results) {
-        if (result.status === 'rejected') console.warn('Could not tidy the board:', result.reason);
+        if (result.status !== 'rejected') continue;
+        tidy.current = 'failed';
+        console.warn('Could not tidy the board:', result.reason);
       }
-      tidying.current = false;
     });
-  }, [store, tasks]);
+  }, [store, tasks, fresh]);
 
   const ordered = [...columns].sort(comparePosition);
 

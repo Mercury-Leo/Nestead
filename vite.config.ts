@@ -9,6 +9,7 @@ import type { Connect, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { createAiHandler } from './server/ai';
 import { createImportHandler } from './server/import';
+import { membersOnly, supabaseMembers } from './server/member';
 import { createPlacesHandler, defaultAddressProvider } from './server/places';
 import { createSearchHandler } from './server/search';
 import { createShowsHandler, defaultShowsProvider } from './server/shows';
@@ -20,15 +21,19 @@ import { createShowsHandler, defaultShowsProvider } from './server/shows';
  * names that resolve to private addresses. Search is given the Tavily key from
  * .env.local, Shows its service's key (chosen in server/shows/provider.ts), and
  * AI its own keys and secret; without a VITE_ prefix they stay out of the
- * bundle. AI reaches Supabase through the project the app itself uses. Places
- * needs no key: its service is chosen in server/places/provider.ts.
+ * bundle. AI reaches Supabase through the project the app itself uses, and so
+ * do Search and Shows, which are for members only (server/member/); the demo
+ * has no accounts, so there they are open. Places needs no key: its service is
+ * chosen in server/places/provider.ts.
  */
 function apiRoutes(env: Record<string, string>): Plugin {
   const resolveHost = async (host: string): Promise<string[]> => (await lookup(host, { all: true })).map((entry) => entry.address);
+  const members = supabaseMembers({ url: env.VITE_SUPABASE_URL, key: env.VITE_SUPABASE_ANON_KEY });
+  const gated = (handler: (request: Request) => Promise<Response>) => (env.VITE_BACKEND === 'supabase' ? membersOnly(handler, members) : handler);
   const routes = [
     { path: '/api/import', failed: 'fetch-failed', handler: createImportHandler({ resolveHost }) },
-    { path: '/api/search', failed: 'search-failed', handler: createSearchHandler({ apiKey: env.TAVILY_API_KEY }) },
-    { path: '/api/shows', failed: 'failed', handler: createShowsHandler({ provider: defaultShowsProvider(env) }) },
+    { path: '/api/search', failed: 'search-failed', handler: gated(createSearchHandler({ apiKey: env.TAVILY_API_KEY })) },
+    { path: '/api/shows', failed: 'failed', handler: gated(createShowsHandler({ provider: defaultShowsProvider(env) })) },
     { path: '/api/places', failed: 'places-failed', handler: createPlacesHandler({ provider: defaultAddressProvider() }) },
     {
       path: '/api/ai',
@@ -122,12 +127,16 @@ function buildVersion(): Plugin {
   };
 }
 
+/** Fonts the app can open without: old .woff copies no browser with a service worker asks for, and scripts it is not offered in. */
+const FONTS_ON_DEMAND = /\.woff$|-(?:arabic|vietnamese)-[^/]*\.woff2$/;
+
 /**
- * Lists every file of the build under /assets/ in index.html, in a JSON
+ * Lists the build's files under /assets/ in index.html, in a JSON
  * script tag the service worker reads (`buildFiles()` in
  * src/app/shellCache.ts). It keeps them all after the page, so every page
- * opens offline, and the kept page always names its own build's files.
- * Builds only.
+ * opens offline, and the kept page always names its own build's files. The
+ * fonts above are left out: one is fetched when text on screen needs it, and
+ * the browser's own cache keeps it from then on. Builds only.
  */
 function buildFileList(): Plugin {
   return {
@@ -137,10 +146,52 @@ function buildFileList(): Plugin {
       order: 'post',
       handler(_html, context) {
         const files = Object.keys(context.bundle ?? {})
-          .filter((name) => name.startsWith('assets/'))
+          .filter((name) => name.startsWith('assets/') && !FONTS_ON_DEMAND.test(name))
           .map((name) => `/${name}`)
           .sort();
         return [{ tag: 'script', attrs: { type: 'application/json', id: 'nestead-build-files' }, children: JSON.stringify(files), injectTo: 'body' }];
+      },
+    },
+  };
+}
+
+/**
+ * Tells the browser what the app's page may load, in a Content-Security-Policy
+ * tag at the top of index.html, so a script that got into the page some other
+ * way neither runs nor sends anything out. Scripts: the build's own files, and
+ * the inline ones in index.html, each named by its hash. Requests: this site
+ * and the Supabase project (https and realtime). Pictures: from anywhere, since
+ * recipes and posters link to other sites. Styles may be inline, as React
+ * writes some. A new service called from the browser needs its host here, and
+ * only a build shows that it is missing: the dev server has no policy.
+ * Who may frame the page is a header (public/_headers): a tag cannot say it.
+ */
+function contentPolicy(supabaseUrl: string | undefined): Plugin {
+  const backend = (supabaseUrl ?? '').trim() === '' ? [] : [new URL(supabaseUrl as string).origin];
+  return {
+    name: 'nestead-content-policy',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        // The browser hashes a script with its line endings normalised, whatever the checkout has.
+        const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, code]) => {
+          const digest = createHash('sha256').update((code as string).replace(/\r\n/g, '\n')).digest('base64');
+          return `'sha256-${digest}'`;
+        });
+        const content = [
+          `default-src 'self'`,
+          `script-src 'self' ${hashes.join(' ')}`,
+          `style-src 'self' 'unsafe-inline'`,
+          `img-src 'self' data: blob: https: http:`,
+          `font-src 'self' data:`,
+          ['connect-src', `'self'`, ...backend, ...backend.map((origin) => origin.replace(/^http/, 'ws'))].join(' '),
+          `object-src 'none'`,
+          `frame-src 'none'`,
+          `base-uri 'none'`,
+          `form-action 'self'`,
+        ].join('; ');
+        return [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content }, injectTo: 'head-prepend' }];
       },
     },
   };
@@ -202,7 +253,7 @@ export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
 
   return {
-    plugins: [react(), apiRoutes(env), rowShape(), buildVersion(), buildFileList(), serviceWorker()],
+    plugins: [react(), apiRoutes(env), rowShape(), buildVersion(), buildFileList(), contentPolicy(env.VITE_BACKEND === 'supabase' ? env.VITE_SUPABASE_URL : undefined), serviceWorker()],
     build: {
       rollupOptions: {
         output: {

@@ -327,14 +327,15 @@ function Ready({
     void copy.saveFamily(next);
   }, [account, copy, initialFamily.id]);
 
+  const token = useCallback(() => account.accessToken(), [account]);
   const ai = useMemo(
     () => ({
-      token: () => account.accessToken(),
+      token,
       status: () => account.aiStatus(),
       clearKey: () => account.clearAiKey(),
       setModel: (model: string | null) => account.setAiModel(model),
     }),
-    [account],
+    [account, token],
   );
 
   if (me === null) {
@@ -347,7 +348,7 @@ function Ready({
   }
 
   return (
-    <SessionContext.Provider value={{ store, me, members, family, rotateJoinCode, refreshFamily, ai, signOut }}>
+    <SessionContext.Provider value={{ store, me, members, family, rotateJoinCode, refreshFamily, token, ai, signOut }}>
       {children}
     </SessionContext.Provider>
   );

@@ -281,7 +281,7 @@ describe('POST /api/ai/extract, configuration', () => {
   });
 
   it('answers unavailable, and logs no detail, when the store throws', async () => {
-    const store: AiStore = { claim: vi.fn(async () => { throw new Error(`boom ${TOKEN}`); }), familyId: vi.fn(), storeKey: vi.fn() };
+    const store: AiStore = { peek: vi.fn(), claim: vi.fn(async () => { throw new Error(`boom ${TOKEN}`); }), familyId: vi.fn(), storeKey: vi.fn() };
     const { handle, log } = handler(store);
     const response = await handle(post('extract', { text: 'Soup' }));
     expect(response.status).toBe(503);
@@ -441,7 +441,7 @@ describe('POST /api/ai/extract, logs and answers', () => {
     runs.push(handler(fakeStore(family).store).handle(post('extract', { text: 'Soup' })));
     runs.push(handler(fakeStore({ mode: 'free' }).store).handle(post('key', { key: FAMILY_KEY })));
     runs.push(handler(fakeStore({ mode: 'free' }).store).handle(post('extract', { text: 'Soup' }, null)));
-    runs.push(handler({ claim: vi.fn(async () => { throw new Error(`boom ${TOKEN} ${FAMILY_KEY}`); }), familyId: vi.fn(), storeKey: vi.fn() }).handle(post('extract', { text: 'Soup' })));
+    runs.push(handler({ peek: vi.fn(), claim: vi.fn(async () => { throw new Error(`boom ${TOKEN} ${FAMILY_KEY}`); }), familyId: vi.fn(), storeKey: vi.fn() }).handle(post('extract', { text: 'Soup' })));
     for (const response of await Promise.all(runs)) {
       const text = await response.text();
       for (const secret of [TOKEN, FAMILY_KEY, SHARED, SECRET]) expect(text).not.toContain(secret);
@@ -490,6 +490,7 @@ describe('POST /api/ai/extract, a URL', () => {
       const response = await handle(post('extract', { url }));
       expect(response.status, url).toBe(400);
       expect(await response.json(), url).toEqual({ error });
+      expect(store.peek, url).not.toHaveBeenCalled();
       expect(store.claim, url).not.toHaveBeenCalled();
       expect(net.calls, url).toHaveLength(0);
     }
@@ -504,18 +505,41 @@ describe('POST /api/ai/extract, a URL', () => {
     expect(store.claim).not.toHaveBeenCalled();
   });
 
-  it('checks the claim and the configuration before it fetches the page', async () => {
+  it('checks who is asking and the configuration before it fetches the page, and spends nothing on it', async () => {
     const family = await familyClaim();
     const cases = [
-      ['no reads left', handler(fakeStore({ mode: 'quota-exceeded', scope: 'user' }).store), 429],
-      ['a refused token', handler(fakeStore('unauthorized').store), 401],
-      ['no shared key', handler(fakeStore({ mode: 'free' }).store, network(), { openRouterKey: undefined }), 503],
-      ['no secret', handler(fakeStore(family).store, network(), { keySecret: undefined }), 503],
+      ['no reads left', fakeStore({ mode: 'quota-exceeded', scope: 'user' }).store, {}, 429],
+      ['a refused token', fakeStore('unauthorized').store, {}, 401],
+      ['in no family', fakeStore({ mode: 'no-family' }).store, {}, 401],
+      ['no shared key', fakeStore({ mode: 'free' }).store, { openRouterKey: undefined }, 503],
+      ['no secret', fakeStore(family).store, { keySecret: undefined }, 503],
+      ['a bad chosen model', fakeStore({ ...family, model: 'openrouter/auto' } as ClaimResult).store, {}, 502],
     ] as const;
-    for (const [name, { handle, net }, status] of cases) {
+    for (const [name, store, extra, status] of cases) {
+      const { handle, net } = handler(store, network(), extra);
       expect((await handle(post('extract', { url: PAGE }))).status, name).toBe(status);
-      expect(net.calls.map((call) => call.url), name).not.toContain(PAGE);
+      expect(net.calls, name).toHaveLength(0);
+      expect(store.claim, name).not.toHaveBeenCalled();
     }
+  });
+
+  it('claims the read once the page is in hand, and stops there if the last one has just gone', async () => {
+    const order: string[] = [];
+    const { store } = fakeStore({ mode: 'free' });
+    vi.mocked(store.claim).mockImplementation(async () => {
+      order.push('claim');
+      return { mode: 'quota-exceeded', scope: 'app' };
+    });
+    const page = () => {
+      order.push('page');
+      return new Response('<body><p>1 cup lentils</p></body>');
+    };
+    const { handle, net } = handler(store, network({ page }));
+    const response = await handle(post('extract', { url: PAGE }));
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({ error: 'quota-exceeded', scope: 'app' });
+    expect(order).toEqual(['page', 'claim']);
+    expect(net.calls.some((call) => call.url.includes('openrouter'))).toBe(false);
   });
 
   it('decrypts the family key only after the page is fetched', async () => {
@@ -527,22 +551,24 @@ describe('POST /api/ai/extract, a URL', () => {
     expect(net.calls.map((call) => call.url)).toEqual([PAGE]);
   });
 
-  it('answers fetch-failed for a page that is not there, after the claim', async () => {
+  it('answers fetch-failed for a page that is not there, and counts no read for it', async () => {
     const { store } = fakeStore({ mode: 'free' });
     const { handle, net } = handler(store, network({ page: () => new Response('gone', { status: 404 }) }));
     const response = await handle(post('extract', { url: PAGE }));
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ error: 'fetch-failed' });
-    expect(store.claim).toHaveBeenCalledTimes(1);
+    expect(store.claim).not.toHaveBeenCalled();
     expect(net.calls.some((call) => call.url.includes('openrouter'))).toBe(false);
   });
 
-  it('answers not-a-recipe for a page with no text, without calling the model', async () => {
-    const { handle, net } = handler(fakeStore({ mode: 'free' }).store, network({ page: () => new Response('<html><body><script>x</script></body></html>') }));
+  it('answers not-a-recipe for a page with no text, without calling the model or counting a read', async () => {
+    const { store } = fakeStore({ mode: 'free' });
+    const { handle, net } = handler(store, network({ page: () => new Response('<html><body><script>x</script></body></html>') }));
     const response = await handle(post('extract', { url: PAGE }));
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error: 'not-a-recipe' });
     expect(net.calls.some((call) => call.url.includes('openrouter'))).toBe(false);
+    expect(store.claim).not.toHaveBeenCalled();
   });
 
   it('answers too-large for a page over 5 MB', async () => {
@@ -551,6 +577,14 @@ describe('POST /api/ai/extract, a URL', () => {
     const response = await handle(post('extract', { url: PAGE }));
     expect(response.status).toBe(413);
     expect(await response.json()).toEqual({ error: 'too-large' });
+  });
+
+  it('claims pasted text at once: there is no page to lose', async () => {
+    const { store } = fakeStore({ mode: 'free' });
+    const { handle } = handler(store);
+    expect((await handle(post('extract', { text: '1 cup lentils. Simmer.' }))).status).toBe(200);
+    expect(store.peek).not.toHaveBeenCalled();
+    expect(store.claim).toHaveBeenCalledTimes(1);
   });
 
   it('never lets the model set the image', async () => {
